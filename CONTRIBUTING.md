@@ -30,7 +30,7 @@ mise run test
 1.  Fork the repository and create your branch from `main`.
 2.  Ensure your code follows idiomatic Go patterns.
 3.  Run `mise run fmt` before committing — CI rejects unformatted code.
-4.  Run `mise run check` to run fmt, build, test, lint, and conventions.
+4.  Run `mise run gate` to run fmt, build, test, lint, workflow lint, conventions, and signing checks.
 5.  Include tests for any new functionality.
 6.  Update the documentation if you've added or changed a command.
 7.  Open a PR with a clear description of your changes.
