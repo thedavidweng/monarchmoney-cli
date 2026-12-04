@@ -31,7 +31,7 @@ jobs:
           MONARCH_E2E_COVER_DIR: ${{ runner.temp }}/monarch-e2e-coverage
         run: |
           mkdir -p "$MONARCH_E2E_COVER_DIR"
-          mise run check
+          mise run gate
           go tool covdata textfmt -i="$MONARCH_E2E_COVER_DIR" -o="${RUNNER_TEMP}/coverage-e2e.out"
           test -s coverage.out
           test -s "${RUNNER_TEMP}/coverage-e2e.out"
@@ -70,20 +70,3 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       - run: mise run test
       - run: mise run build
-
-  workflow-lint:
-    name: Workflow lint
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: jactionlint
-        uses: jdx/jactionlint@72c00452809bcca05b8bc12acdcf15dd7a9c1c5e # v2.6.0
-        with:
-          profile: default

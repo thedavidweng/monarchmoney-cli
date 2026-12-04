@@ -20,8 +20,8 @@ $ monarch doctor
 Monarch Money CLI Doctor
 Version: v0.8.1-...
 OS/Arch: darwin/arm64
-Config Path: /Users/david/.monarchmoney-cli/config.yaml (Exists: false)
-Session Path: /Users/david/.monarchmoney-cli/session.json (Exists: true, Auth: true, PermOK: true)
+Config Path: ~/.monarchmoney-cli/config.yaml (Exists: false)
+Session Path: ~/.monarchmoney-cli/session.json (Exists: true, Auth: true, PermOK: true)
 ```
 
 If `Auth` shows `false`, run `monarch auth login` first ([Authentication](../auth.md)).
@@ -46,7 +46,7 @@ Cache semantics worth knowing:
 
 ```console
 $ monarch hledger backup ~/finances/monarch.journal --json
-{"ok":true,"data":{"accounts":69,"file":"/Users/david/finances/monarch.journal","holdings":3,"status":"backup complete","transactions":3394},"meta":{"command":"hledger.backup","profile":"default","duration_ms":194,"schema_version":"2026-05-08","request_id":"d58b98f7-51ff-4203-8398-819209cc9482"}}
+{"ok":true,"data":{"accounts":69,"file":"~/finances/monarch.journal","holdings":3,"status":"backup complete","transactions":3394},"meta":{"command":"hledger.backup","profile":"default","duration_ms":194,"schema_version":"2026-05-08","request_id":"d58b98f7-51ff-4203-8398-819209cc9482"}}
 ```
 
 This reads only from the local cache — no network, no session needed. That makes it safe to re-run constantly and to use offline:
@@ -152,13 +152,13 @@ Run all reports against `main.journal`, never against the generated file. Becaus
 Set `backup_path` in `~/.monarchmoney-cli/config.yaml`:
 
 ```yaml
-backup_path: /Users/david/finances/monarch.journal
+backup_path: ~/finances/monarch.journal
 ```
 
-or export `MONARCH_BACKUP_PATH=/Users/david/finances/monarch.journal`. Now every successful sync regenerates the journal; the envelope gains a `data.backup` field:
+or export `MONARCH_BACKUP_PATH=~/finances/monarch.journal`. Now every successful sync regenerates the journal; the envelope gains a `data.backup` field:
 
 ```json
-{"ok":true,"data":{"status":"sync complete","accounts":70,"holdings":3,"transactions":21,"backup":"/Users/david/finances/monarch.journal"},"meta":{"command":"cache.sync","schema_version":"2026-05-08","request_id":"..."}}
+{"ok":true,"data":{"status":"sync complete","accounts":70,"holdings":3,"transactions":21,"backup":"~/finances/monarch.journal"},"meta":{"command":"cache.sync","schema_version":"2026-05-08","request_id":"..."}}
 ```
 
 (The block above is illustrative — same shape as the sync output in step 1 plus `backup`; only a run with `backup_path` set emits that field.) A regeneration failure becomes an entry in `meta.warnings` without failing the sync itself.

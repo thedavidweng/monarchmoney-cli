@@ -18,7 +18,7 @@ Check which paths apply to your machine:
 
 ```console
 $ monarch auth session path
-/Users/david/.monarchmoney-cli/session.json
+~/.monarchmoney-cli/session.json
 ```
 
 A missing config file is not an error. An unreadable or malformed one fails the command loudly rather than silently falling back to defaults.

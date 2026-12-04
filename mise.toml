@@ -2,6 +2,12 @@
 go = "1.27.3"
 gofumpt = "0.12.0"
 golangci-lint = "2.15.0"
+hk = "2.11.0"
+"aqua:jdx/jactionlint" = "2.6.0"
+zizmor = "1.31.1"
+
+[hooks]
+postinstall = "hk install --mise"
 
 [tasks.build]
 run = "go build ./..."
@@ -23,21 +29,35 @@ run = "gofumpt -extra -w ."
 [tasks.lint]
 run = "golangci-lint run"
 
+[tasks.lint-workflows]
+run = """
+jactionlint --profile default .github/workflows/*.yml
+zizmor --no-online-audits .github/workflows
+"""
+
 [tasks.conventions]
 run = '''
-for f in CLAUDE.md .cursorrules .windsurfrules .clinerules GEMINI.md; do
-  if [ -e "$f" ]; then echo "forbidden per-tool agent file: $f (use AGENTS.md)"; exit 1; fi
+for f in CLAUDE.md GEMINI.md .cursorrules .windsurfrules .clinerules CONTEXT.md; do
+  if [ -e "$f" ]; then echo "forbidden or legacy file: $f (use AGENTS.md / GLOSSARY.md)"; exit 1; fi
 done
-files=$(find cmd internal -name '*.go' ! -name '*_test.go')
-total=$(cat $files | grep -cv '^[[:space:]]*$')
-comments=$(cat $files | grep -E '^[[:space:]]*//' | grep -cvE '^[[:space:]]*//(go:|nolint)' || true)
-if [ "$comments" -gt $((total * 5 / 100)) ]; then
-  echo "comment budget exceeded: $comments comment lines > 5% of $total code lines"; exit 1
+files=$(find cmd internal -name '*.go' ! -name '*_test.go' 2>/dev/null)
+if [ -n "$files" ]; then
+  total=$(cat $files | grep -cv '^[[:space:]]*$' || true)
+  comments=$(cat $files | grep -E '^[[:space:]]*//' | grep -cvE '^[[:space:]]*//(go:|nolint)' || true)
+  if [ "$total" -gt 0 ] && [ "$comments" -gt $((total * 5 / 100)) ]; then
+    echo "comment budget exceeded: $comments comment lines > 5% of $total code lines"; exit 1
+  fi
+fi
+if git grep -nE '(/Users|/home)/[a-zA-Z0-9._-]+/' -- . ':!*_test.go'; then
+  echo "machine-specific user path detected"; exit 1
 fi
 '''
 
 [tasks.signing-check]
 run = "python3 build/darwin/test-signing.py"
 
+[tasks.gate]
+run = ["mise run fmt", "mise run build ::: test ::: lint ::: lint-workflows ::: conventions ::: signing-check"]
+
 [tasks.check]
-run = ["mise run fmt", "mise run build ::: test ::: lint ::: conventions ::: signing-check"]
+run = "mise run gate"
