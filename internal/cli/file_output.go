@@ -26,7 +26,22 @@ func gzipOutputPath(path string) string {
 	return path + ".gz"
 }
 
+func resolveOutputSymlinks(path string) string {
+	for range 40 {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return path
+}
+
 func writeOutputFileAtomically(path string, compress bool, write func(io.Writer) error) error {
+	path = resolveOutputSymlinks(path)
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
