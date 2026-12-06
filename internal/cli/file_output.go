@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,31 +28,67 @@ func gzipOutputPath(path string) string {
 }
 
 func resolveOutputSymlinks(path string) (string, error) {
-	info, err := os.Lstat(path)
+	resolved, err := resolveSymlinksAllowMissing(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return path, nil
-		}
 		return "", err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve output symlink: %w", err)
-		}
-		path = resolved
-	}
-	info, err = os.Stat(path)
+	info, err := os.Stat(resolved)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return path, nil
+			return resolved, nil
 		}
 		return "", err
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("output path %q is not a regular file", path)
+		return "", fmt.Errorf("output path %q is not a regular file", resolved)
 	}
-	return path, nil
+	return resolved, nil
+}
+
+func resolveSymlinksAllowMissing(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return resolved, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("failed to resolve output symlink: %w", err)
+	}
+	if info, statErr := os.Lstat(path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, readErr := os.Readlink(path)
+		if readErr != nil {
+			return "", readErr
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Dir(path) + string(os.PathSeparator) + target //nolint:gocritic // Join would clean ../ before resolving directory symlinks.
+		}
+		return resolveSymlinksAllowMissing(target)
+	}
+	return resolveMissingPath(path)
+}
+
+func resolveMissingPath(path string) (string, error) {
+	parts := []string{filepath.Base(path)}
+	parent := filepath.Dir(path)
+	for {
+		resolved, err := filepath.EvalSymlinks(parent)
+		if err == nil {
+			parts = append([]string{resolved}, parts...)
+			return filepath.Join(parts...), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		base := filepath.Base(parent)
+		if base == ".." {
+			return "", err
+		}
+		next := filepath.Dir(parent)
+		if next == parent {
+			return "", err
+		}
+		parts = append([]string{base}, parts...)
+		parent = next
+	}
 }
 
 func writeOutputFileAtomically(path string, compress bool, write func(io.Writer) error) error {
