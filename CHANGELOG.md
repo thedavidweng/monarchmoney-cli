@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.13.0](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.12.4...v0.13.0) (2026-12-06)
+
+
+### Features
+
+* **export:** add opt-in gzip compression ([#118](https://github.com/thedavidweng/monarchmoney-cli/issues/118)) ([88a5196](https://github.com/thedavidweng/monarchmoney-cli/commit/88a519645826c7f66c121a50dfa9ffbe8c71daf8))
+
 ## [0.12.4](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.12.3...v0.12.4) (2026-12-04)
 
 
