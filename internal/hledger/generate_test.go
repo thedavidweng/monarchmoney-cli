@@ -572,3 +572,28 @@ func TestGenerateIsDeterministicRegardlessOfInputOrder(t *testing.T) {
 		t.Fatalf("paired transfer resolved incorrectly:\n%s", first)
 	}
 }
+
+type failingJournalWriter struct{}
+
+func (failingJournalWriter) Write([]byte) (int, error) {
+	return 0, errJournalWrite
+}
+
+var errJournalWrite = fmt.Errorf("journal write failed")
+
+func TestWriteMatchesGenerateAndPropagatesWriterErrors(t *testing.T) {
+	data := &Data{
+		Accounts: []cache.Account{{ID: "acc_1", DisplayName: "Checking", TypeGroup: "asset", CurrentBalance: 10}},
+		Anchor:   d("2026-05-10"),
+	}
+	var buf strings.Builder
+	if err := Write(data, &buf); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if buf.String() != Generate(data) {
+		t.Fatalf("Write() output differs from Generate():\n%s", buf.String())
+	}
+	if err := Write(data, failingJournalWriter{}); !strings.Contains(err.Error(), errJournalWrite.Error()) {
+		t.Fatalf("Write() error = %v, want writer failure", err)
+	}
+}

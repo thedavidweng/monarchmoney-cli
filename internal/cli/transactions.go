@@ -20,21 +20,22 @@ import (
 var jsonUnmarshal = json.Unmarshal
 
 var (
-	limit        int
-	offset       int
-	format       string
-	outputFile   string
-	txNotes      string
-	txCategoryID string
-	attachmentID string
-	txStartDate  string
-	txEndDate    string
-	txAmount     float64
-	txMerchant   string
-	txDate       string
-	txAccountID  string
-	splitFile    string
-	tagIDs       []string
+	limit             int
+	offset            int
+	format            string
+	outputFile        string
+	exportCompression string
+	txNotes           string
+	txCategoryID      string
+	attachmentID      string
+	txStartDate       string
+	txEndDate         string
+	txAmount          float64
+	txMerchant        string
+	txDate            string
+	txAccountID       string
+	splitFile         string
+	tagIDs            []string
 
 	filterCategoryIDs []string
 	filterAccountIDs  []string
@@ -414,6 +415,21 @@ var transactionsExportCmd = &cobra.Command{
 		start := time.Now()
 		renderer := output.NewRenderer(nil, nil, jsonMode, pretty)
 
+		compression := exportCompression
+		if compression == "" {
+			compression = "none"
+		}
+		if err := validateCompression(compression); err != nil {
+			handleError(renderer, "transactions.export", errors.New(errors.InvalidArguments, err.Error(), errors.CatValidation, false, err), start)
+			return
+		}
+		gzipExport := compression == "gzip"
+		if gzipExport && (format != "csv" || outputFile == "") {
+			err := fmt.Errorf("--compression=gzip requires --format=csv and --output")
+			handleError(renderer, "transactions.export", errors.New(errors.InvalidArguments, err.Error(), errors.CatValidation, false, err), start)
+			return
+		}
+
 		deps, ok := newDeps(renderer, "transactions.export", start)
 		if !ok {
 			return
@@ -443,27 +459,49 @@ var transactionsExportCmd = &cobra.Command{
 			return
 		}
 
-		var out io.Writer = os.Stdout
-		if outputFile != "" {
+		if format == "csv" {
+			if outputFile == "" {
+				if err := monarch.ExportTransactionsCSV(txs, os.Stdout); err != nil {
+					handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to export CSV", errors.CatInternal, false, err), start)
+				}
+				return
+			}
+			if gzipExport {
+				if err := writeOutputFileAtomically(gzipOutputPath(outputFile), true, func(w io.Writer) error {
+					return monarch.ExportTransactionsCSV(txs, w)
+				}); err != nil {
+					handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to export CSV", errors.CatInternal, false, err), start)
+					return
+				}
+				return
+			}
 			f, err := os.Create(outputFile)
 			if err != nil {
 				handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to create output file", errors.CatInternal, false, err), start)
 				return
 			}
-			defer func() {
-				if cerr := f.Close(); cerr != nil {
-					fmt.Fprintf(os.Stderr, "warning: failed to close file: %v\n", cerr)
-				}
-			}()
-			out = f
-		}
-
-		if format == "csv" {
-			if err := monarch.ExportTransactionsCSV(txs, out); err != nil {
-				handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to export CSV", errors.CatInternal, false, err), start)
+			writeErr := monarch.ExportTransactionsCSV(txs, f)
+			closeErr := f.Close()
+			if writeErr != nil {
+				handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to export CSV", errors.CatInternal, false, writeErr), start)
+				return
+			}
+			if closeErr != nil {
+				handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to close output file", errors.CatInternal, false, closeErr), start)
 				return
 			}
 		} else {
+			if outputFile != "" {
+				f, err := os.Create(outputFile)
+				if err != nil {
+					handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to create output file", errors.CatInternal, false, err), start)
+					return
+				}
+				if err := f.Close(); err != nil {
+					handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to close output file", errors.CatInternal, false, err), start)
+					return
+				}
+			}
 			env := output.NewEnvelope("transactions.export", profile, output.SchemaVersion, requestID, txs, time.Since(start))
 			renderer.RenderSuccess(env)
 		}
@@ -894,6 +932,10 @@ func init() {
 		return []string{"json", "csv"}, cobra.ShellCompDirectiveNoFileComp
 	}))
 	transactionsExportCmd.Flags().StringVar(&outputFile, "output", "", "output file path")
+	transactionsExportCmd.Flags().StringVar(&exportCompression, "compression", "none", "file compression for CSV exports (none or gzip); gzip writes to OUTPUT.gz unless OUTPUT already ends in .gz")
+	must(transactionsExportCmd.RegisterFlagCompletionFunc("compression", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		return []string{"none", "gzip"}, cobra.ShellCompDirectiveNoFileComp
+	}))
 	transactionsExportCmd.Flags().BoolVar(&filterHasNotes, "has-notes", false, "only export transactions with notes")
 	transactionsExportCmd.Flags().BoolVar(&filterPending, "pending", false, "filter by pending status")
 	transactionsExportCmd.Flags().BoolVar(&filterHideReports, "hide-from-reports", false, "filter by hide-from-reports status")

@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -549,5 +551,76 @@ func TestHledgerBackupWarnsOnHistoryGaps(t *testing.T) {
 	}
 	if !strings.Contains(out, "monarch cache sync --all' to backfill") || !strings.Contains(out, "\"warnings\":[") {
 		t.Fatalf("gap warning missing from envelope: %q", out)
+	}
+}
+
+func TestHledgerBackupGzipRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	cachePath := filepath.Join(dir, "cache.sqlite")
+	exitCode := withCacheCommandTestDefaults(t, filepath.Join(dir, "session.json"), cachePath)
+	seedBackupCache(t, cachePath)
+	journalPath := filepath.Join(dir, "compressed.journal")
+	hledgerCompression = "gzip"
+	t.Cleanup(func() { hledgerCompression = "none" })
+
+	out := captureStdout(t, func() {
+		hledgerBackupCmd.Run(hledgerBackupCmd, []string{journalPath})
+	})
+
+	if *exitCode != 0 {
+		t.Fatalf("exitCode = %d; output=%q", *exitCode, out)
+	}
+	gzipPath := journalPath + ".gz"
+	if _, err := os.Stat(journalPath); !os.IsNotExist(err) {
+		t.Fatalf("uncompressed journal exists at input path: %v", err)
+	}
+	compressed, err := os.ReadFile(gzipPath)
+	if err != nil {
+		t.Fatalf("gzip journal not written: %v", err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := zr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"account assets:monarch:checking", "2026-05-09 Coffee", "3.5 VTI @@ $1000.00"} {
+		if !strings.Contains(string(journal), want) {
+			t.Fatalf("gzip journal missing %q:\n%s", want, journal)
+		}
+	}
+	var env struct {
+		Data struct {
+			File string `json:"file"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("parse envelope: %v\n%s", err, out)
+	}
+	if env.Data.File != gzipPath {
+		t.Fatalf("envelope file = %q, want %q", env.Data.File, gzipPath)
+	}
+}
+
+func TestHledgerBackupRejectsInvalidCompressionBeforeOpeningCache(t *testing.T) {
+	dir := t.TempDir()
+	exitCode := withCacheCommandTestDefaults(t, filepath.Join(dir, "session.json"), filepath.Join(dir, "missing-cache.sqlite"))
+	hledgerCompression = "zip"
+	t.Cleanup(func() { hledgerCompression = "none" })
+
+	out := captureStdout(t, func() {
+		hledgerBackupCmd.Run(hledgerBackupCmd, []string{filepath.Join(dir, "x.journal")})
+	})
+
+	if *exitCode == 0 {
+		t.Fatalf("exitCode = 0, want validation failure; output=%q", out)
+	}
+	if !strings.Contains(out, "unsupported compression") {
+		t.Fatalf("output = %q, want compression validation error", out)
 	}
 }
