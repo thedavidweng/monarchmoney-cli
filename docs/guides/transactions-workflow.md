@@ -100,6 +100,23 @@ $ monarch rules create --merchant-operator contains --merchant-value "MAPLE ROAS
 
 Then re-run with `--confirm`. Useful extras: `--apply-to-existing` retro-applies the rule, `--account-id` scopes it to one account, `--amount-operator/--amount-value` gate by amount, `--add-tag-id` adds a tag on match. List and manage existing rules with `monarch rules list`, `rules update <id>`, `rules delete <id>`.
 
+## Exporting compressed CSV
+
+CSV exports remain uncompressed by default. For a file export, opt into streaming gzip explicitly:
+
+```console
+$ monarch transactions export --format csv --output ~/finances/transactions.csv --compression=gzip
+```
+
+This writes `~/finances/transactions.csv.gz` (or uses the path unchanged when it already ends in `.gz`). Inspect or verify it by decompressing to stdout or a separate file:
+
+```console
+$ gzip -dc ~/finances/transactions.csv.gz | less
+$ gzip -dk ~/finances/transactions.csv.gz
+```
+
+Gzip is **compression, not encryption**: the `.csv.gz` file remains plaintext financial data readable by anyone who can read it. JSON envelopes and stdout are never compressed.
+
 ## Finding duplicates
 
 Double-charges and feed replays are a common month-end find. The CLI pulls your transactions, groups them by date + amount + raw feed name (`plaid_name`) within the same account, and returns every member of a duplicated group:

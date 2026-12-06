@@ -51,7 +51,7 @@ For task-oriented walkthroughs with real command output, see the [guides](README
 - `monarch accounts refresh-status`: Check the refresh status of linked accounts.
 - `monarch networth`: Top-level alias for `accounts aggregate-snapshots`.
 - `monarch transactions list`: List latest transactions with advanced filters.
-- `monarch transactions export`: Export transactions with the same pending, report visibility, goal, and notes filters as list.
+- `monarch transactions export`: Export transactions with the same pending, report visibility, goal, and notes filters as list. CSV file exports support opt-in streaming gzip with `--compression=gzip` (writes `OUTPUT.gz` unless `OUTPUT` already ends in `.gz`); stdout and JSON output remain uncompressed.
 - `monarch transactions search <query>`: Search transactions by text.
 - `monarch transactions show <id>`: Get full transaction details.
 - `monarch transactions summary`: Get aggregated spending summary.
@@ -130,7 +130,7 @@ For task-oriented walkthroughs with real command output, see the [guides](README
 - `monarch auth status`: Check current authentication status.
 - `monarch auth session path`: Print the session file path.
 - `monarch doctor`: Verify environment, authentication, and API connectivity.
-- `monarch hledger backup [FILE]`: Regenerate a complete hledger journal from the local cache (default `./monarch.journal`). Covers all accounts (including hidden and closed, with lifecycle flags), full transaction history with all metadata preserved as comment tags (notes, raw merchant names, tags, goal linkage, review state, hide-from-reports, recurring), closing balance assertions, and investment holdings as opening positions with holding names. Pending transactions are excluded; transfers become single two-posting transactions; every entry carries a `monarch-id:` tag. History gaps (balances not explained by cached transactions) surface as deterministic `opening balances` entries through `equity:monarch:opening`, so assertions always pass while gaps stay auditable. Reads only from the local cache — run `monarch cache sync --all` first for archive-complete history. The command warns when such gaps exist or the cache has not been synced for over 7 days.
+- `monarch hledger backup [FILE]`: Regenerate a complete hledger journal from the local cache (default `./monarch.journal`). Covers all accounts (including hidden and closed, with lifecycle flags), full transaction history with all metadata preserved as comment tags (notes, raw merchant names, tags, goal linkage, review state, hide-from-reports, recurring), closing balance assertions, and investment holdings as opening positions with holding names. Pending transactions are excluded; transfers become single two-posting transactions; every entry carries a `monarch-id:` tag. History gaps (balances not explained by cached transactions) surface as deterministic `opening balances` entries through `equity:monarch:opening`, so assertions always pass while gaps stay auditable. Reads only from the local cache — run `monarch cache sync --all` first for archive-complete history. The command warns when such gaps exist or the cache has not been synced for over 7 days. Use `--compression=gzip` for an opt-in streamed `.gz` backup (written to `FILE.gz` unless `FILE` already ends in `.gz`).
 - `monarch version`: Print version information.
 
 ## Mutation and Remote-Action Commands

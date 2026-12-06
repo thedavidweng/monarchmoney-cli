@@ -66,6 +66,24 @@ cache has not been synced for more than 7 days, the command prints a warning —
 and emits it in the JSON envelope's `meta.warnings` — pointing at
 `monarch cache sync --all`.
 
+### Optional gzip compression
+
+Large journals compress well because transaction text is repetitive. Compression is opt-in and applies only to the backup file:
+
+```console
+$ monarch hledger backup ~/finances/monarch.journal --compression=gzip
+Wrote ~/finances/monarch.journal.gz (69 accounts, 3394 transactions, 3 holdings).
+```
+
+The command appends `.gz` unless the path already ends in `.gz`. Verify or inspect a compressed backup after decompressing it in a separate file or stream:
+
+```console
+$ gzip -dk ~/finances/monarch.journal.gz   # writes monarch.journal beside it
+$ gzip -dc ~/finances/monarch.journal.gz | less
+```
+
+Gzip is **compression, not encryption**: a `.gz` journal remains plaintext financial data readable by anyone who can read the file. The uncompressed default, stdout/stderr behavior, JSON envelope, exit codes, and text pipelines are unchanged.
+
 ## What's inside the journal
 
 Account names are derived deterministically from Monarch data — type-group prefix plus slugified name — so there is no mapping configuration:

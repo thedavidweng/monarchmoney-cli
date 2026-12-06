@@ -2,8 +2,7 @@ package cli
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
+	"io"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -13,6 +12,8 @@ import (
 	"github.com/thedavidweng/monarchmoney-cli/internal/hledger"
 	"github.com/thedavidweng/monarchmoney-cli/internal/output"
 )
+
+var hledgerCompression string
 
 var hledgerCmd = &cobra.Command{
 	Use:     "hledger",
@@ -51,13 +52,26 @@ config file to make every 'cache sync' regenerate this journal automatically.`,
 			path = args[0]
 		}
 
+		compression := hledgerCompression
+		if compression == "" {
+			compression = "none"
+		}
+		if err := validateCompression(compression); err != nil {
+			handleError(renderer, "hledger.backup", errors.New(errors.InvalidArguments, err.Error(), errors.CatValidation, false, err), start)
+			return
+		}
+		gzipBackup := compression == "gzip"
+		if gzipBackup {
+			path = gzipOutputPath(path)
+		}
+
 		store, ok := openCache(renderer, "hledger.backup", start)
 		if !ok {
 			return
 		}
 		defer store.Close()
 
-		result, warnings, err := writeJournal(store, path)
+		result, warnings, err := writeJournal(store, path, gzipBackup)
 		if err != nil {
 			handleError(renderer, "hledger.backup", errors.New(errors.InternalError, "failed to write journal", errors.CatInternal, false, err), start)
 			return
@@ -88,7 +102,7 @@ type backupResult struct {
 	holdings     int
 }
 
-func writeJournal(store *cache.Store, path string) (backupResult, []string, error) {
+func writeJournal(store *cache.Store, path string, compress bool) (backupResult, []string, error) {
 	accounts, err := store.Accounts()
 	if err != nil {
 		return backupResult{}, nil, err
@@ -108,34 +122,12 @@ func writeJournal(store *cache.Store, path string) (backupResult, []string, erro
 		Holdings:     holdings,
 		Anchor:       backupAnchor(store, txs),
 	}
-	journal := hledger.Generate(data)
 	warnings := backupWarnings(store, data)
-
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
-	if err != nil {
+	if err := writeOutputFileAtomically(path, compress, func(w io.Writer) error {
+		return hledger.Write(data, w)
+	}); err != nil {
 		return backupResult{}, nil, err
 	}
-	tmpPath := tmp.Name()
-	committed := false
-	defer func() {
-		if !committed {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmp.WriteString(journal); err != nil {
-		_ = tmp.Close()
-		return backupResult{}, nil, err
-	}
-	if err := tmp.Close(); err != nil {
-		return backupResult{}, nil, err
-	}
-	if err := os.Chmod(tmpPath, 0o600); err != nil {
-		return backupResult{}, nil, err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return backupResult{}, nil, err
-	}
-	committed = true
 	return backupResult{accounts: len(accounts), transactions: len(txs), holdings: len(holdings)}, warnings, nil
 }
 
@@ -176,6 +168,10 @@ func backupAnchor(store *cache.Store, txs []cache.Transaction) time.Time {
 }
 
 func init() {
+	hledgerBackupCmd.Flags().StringVar(&hledgerCompression, "compression", "none", "backup compression (none or gzip); gzip writes to FILE.gz unless FILE already ends in .gz")
+	must(hledgerBackupCmd.RegisterFlagCompletionFunc("compression", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		return []string{"none", "gzip"}, cobra.ShellCompDirectiveNoFileComp
+	}))
 	hledgerCmd.AddCommand(hledgerBackupCmd)
 	RootCmd.AddCommand(hledgerCmd)
 }
