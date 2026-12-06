@@ -26,22 +26,39 @@ func gzipOutputPath(path string) string {
 	return path + ".gz"
 }
 
-func resolveOutputSymlinks(path string) string {
-	for range 40 {
-		target, err := os.Readlink(path)
-		if err != nil {
-			return path
+func resolveOutputSymlinks(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return path, nil
 		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(path), target)
-		}
-		path = target
+		return "", err
 	}
-	return path
+	if info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve output symlink: %w", err)
+		}
+		path = resolved
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return path, nil
+		}
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("output path %q is not a regular file", path)
+	}
+	return path, nil
 }
 
 func writeOutputFileAtomically(path string, compress bool, write func(io.Writer) error) error {
-	path = resolveOutputSymlinks(path)
+	path, err := resolveOutputSymlinks(path)
+	if err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err

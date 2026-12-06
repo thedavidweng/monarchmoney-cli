@@ -6,6 +6,7 @@ import (
 	stderrors "errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -138,5 +139,102 @@ func TestWriteOutputFileAtomicallyPreservesOutputSymlink(t *testing.T) {
 	}
 	if string(content) != "new" {
 		t.Fatalf("symlink target content = %q, want new", content)
+	}
+}
+
+func TestWriteOutputFileAtomicallyResolvesRelativeSymlinkThroughDirectoryLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires additional privileges on Windows")
+	}
+	dir := t.TempDir()
+	inner := filepath.Join(dir, "nested", "inner")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "nested", "target.csv")
+	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("nested", "inner"), filepath.Join(dir, "dirlink")); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "linked.csv")
+	if err := os.Symlink("dirlink/../target.csv", link); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeOutputFileAtomically(link, false, func(w io.Writer) error {
+		_, err := w.Write([]byte("new"))
+		return err
+	}); err != nil {
+		t.Fatalf("writeOutputFileAtomically() error = %v", err)
+	}
+	content, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "new" {
+		t.Fatalf("resolved symlink target content = %q, want new", content)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "target.csv")); !os.IsNotExist(err) {
+		t.Fatalf("lexically collapsed wrong-path file exists: %v", err)
+	}
+}
+
+func TestWriteOutputFileAtomicallyRejectsSymlinkLoop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires additional privileges on Windows")
+	}
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.csv")
+	b := filepath.Join(dir, "b.csv")
+	if err := os.Symlink(b, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(a, b); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeOutputFileAtomically(a, false, func(w io.Writer) error {
+		_, err := w.Write([]byte("new"))
+		return err
+	}); err == nil {
+		t.Fatal("writeOutputFileAtomically() error = nil, want symlink loop failure")
+	}
+	info, err := os.Lstat(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlink loop entry was replaced")
+	}
+}
+
+func TestWriteOutputFileAtomicallyRejectsNamedPipeTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("named pipe test uses mkfifo")
+	}
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "pipe.csv")
+	if err := exec.Command("mkfifo", fifo).Run(); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "linked.csv")
+	if err := os.Symlink(fifo, link); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeOutputFileAtomically(link, false, func(w io.Writer) error {
+		_, err := w.Write([]byte("new"))
+		return err
+	}); err == nil {
+		t.Fatal("writeOutputFileAtomically() error = nil, want named pipe failure")
+	}
+	info, err := os.Lstat(fifo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatal("named pipe was replaced")
 	}
 }
