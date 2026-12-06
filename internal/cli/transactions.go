@@ -466,14 +466,28 @@ var transactionsExportCmd = &cobra.Command{
 				}
 				return
 			}
-			path := outputFile
 			if gzipExport {
-				path = gzipOutputPath(path)
+				if err := writeOutputFileAtomically(gzipOutputPath(outputFile), true, func(w io.Writer) error {
+					return monarch.ExportTransactionsCSV(txs, w)
+				}); err != nil {
+					handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to export CSV", errors.CatInternal, false, err), start)
+					return
+				}
+				return
 			}
-			if err := writeOutputFileAtomically(path, gzipExport, func(w io.Writer) error {
-				return monarch.ExportTransactionsCSV(txs, w)
-			}); err != nil {
-				handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to export CSV", errors.CatInternal, false, err), start)
+			f, err := os.Create(outputFile)
+			if err != nil {
+				handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to create output file", errors.CatInternal, false, err), start)
+				return
+			}
+			writeErr := monarch.ExportTransactionsCSV(txs, f)
+			closeErr := f.Close()
+			if writeErr != nil {
+				handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to export CSV", errors.CatInternal, false, writeErr), start)
+				return
+			}
+			if closeErr != nil {
+				handleError(renderer, "transactions.export", errors.New(errors.InternalError, "failed to close output file", errors.CatInternal, false, closeErr), start)
 				return
 			}
 		} else {
