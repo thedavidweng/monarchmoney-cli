@@ -2,7 +2,9 @@ package monarch
 
 import (
 	"context"
-	"strconv"
+	"math"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/thedavidweng/monarchmoney-cli/internal/errors"
 	"github.com/thedavidweng/monarchmoney-cli/internal/graphql"
@@ -218,32 +220,23 @@ func (s *Service) GetTransactionsSummary(ctx context.Context, startDate, endDate
 }
 
 func (s *Service) GetDuplicateTransactions(ctx context.Context, startDate, endDate string) ([]Transaction, error) {
-	const pageSize = 1000
-	all := make([]Transaction, 0, pageSize)
-	for offset := 0; ; offset += pageSize {
-		page, total, err := s.ListTransactions(ctx, &ListTransactionsOptions{
-			Limit:     pageSize,
-			Offset:    offset,
-			StartDate: startDate,
-			EndDate:   endDate,
-		})
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, page...)
-		if len(page) == 0 || offset+len(page) >= total {
-			break
-		}
+	all, err := s.ListAllTransactions(ctx, &ListTransactionsOptions{
+		Limit:     1000,
+		StartDate: startDate,
+		EndDate:   endDate,
+	})
+	if err != nil {
+		return nil, err
 	}
 
-	counts := make(map[string]int, len(all))
+	counts := make(map[duplicateKey]int, len(all))
 	for i := range all {
-		counts[duplicateTransactionKey(&all[i])]++
+		counts[newDuplicateKey(&all[i])]++
 	}
 
 	duplicates := make([]Transaction, 0)
 	for i := range all {
-		if counts[duplicateTransactionKey(&all[i])] > 1 {
+		if counts[newDuplicateKey(&all[i])] > 1 {
 			duplicates = append(duplicates, all[i])
 		}
 	}
@@ -739,21 +732,55 @@ func (s *Service) ListAllTransactions(ctx context.Context, opts *ListTransaction
 		local.Offset = 0
 	}
 
-	all := make([]Transaction, 0, local.Limit)
-	for {
-		page, total, err := s.ListTransactions(ctx, &local)
-		if err != nil {
-			return nil, err
-		}
+	first, total, err := s.ListTransactions(ctx, &local)
+	if err != nil {
+		return nil, err
+	}
+	if len(first) == 0 || local.Offset+len(first) >= total {
+		return first, nil
+	}
+
+	remaining := total - local.Offset - len(first)
+	numPages := (remaining + local.Limit - 1) / local.Limit
+	pages := make([][]Transaction, numPages)
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	for i := range numPages {
+		pageOpts := local
+		pageOpts.Offset = local.Offset + len(first) + i*local.Limit
+		group.Go(func() error {
+			page, _, err := s.ListTransactions(groupCtx, &pageOpts)
+			if err != nil {
+				return err
+			}
+			pages[i] = page
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+
+	all := make([]Transaction, 0, total)
+	all = append(all, first...)
+	for _, page := range pages {
 		all = append(all, page...)
-		if len(page) == 0 || local.Offset+len(page) >= total {
-			break
-		}
-		local.Offset += len(page)
 	}
 	return all, nil
 }
 
-func duplicateTransactionKey(tx *Transaction) string {
-	return tx.Date + "|" + strconv.FormatFloat(tx.Amount, 'f', 2, 64) + "|" + tx.PlaidName + "|" + tx.AccountID
+type duplicateKey struct {
+	date      string
+	plaidName string
+	accountID string
+	cents     int64
+}
+
+func newDuplicateKey(tx *Transaction) duplicateKey {
+	return duplicateKey{
+		date:      tx.Date,
+		plaidName: tx.PlaidName,
+		accountID: tx.AccountID,
+		cents:     int64(math.Round(tx.Amount * 100)),
+	}
 }

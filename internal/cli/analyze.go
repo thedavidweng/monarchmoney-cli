@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/thedavidweng/monarchmoney-cli/internal/analyze"
 	"github.com/thedavidweng/monarchmoney-cli/internal/errors"
@@ -147,13 +148,26 @@ expense_previous, change_pct, and direction with stable semantics for agents.`,
 				if err != nil {
 					return nil, errors.New(errors.InvalidArguments, "--month must use YYYY-MM", errors.CatValidation, false, err)
 				}
-				currentRecords, err := svc.GetCashflowMerchants(ctx, current.StartDate, current.EndDate)
-				if err != nil {
-					return nil, wrapError(err, "failed to get current merchant spending")
-				}
-				previousRecords, err := svc.GetCashflowMerchants(ctx, previous.StartDate, previous.EndDate)
-				if err != nil {
-					return nil, wrapError(err, "failed to get previous merchant spending")
+				var currentRecords, previousRecords []monarch.CashflowRecord
+				group, groupCtx := errgroup.WithContext(ctx)
+				group.Go(func() error {
+					records, err := svc.GetCashflowMerchants(groupCtx, current.StartDate, current.EndDate)
+					if err != nil {
+						return wrapError(err, "failed to get current merchant spending")
+					}
+					currentRecords = records
+					return nil
+				})
+				group.Go(func() error {
+					records, err := svc.GetCashflowMerchants(groupCtx, previous.StartDate, previous.EndDate)
+					if err != nil {
+						return wrapError(err, "failed to get previous merchant spending")
+					}
+					previousRecords = records
+					return nil
+				})
+				if err := group.Wait(); err != nil {
+					return nil, err
 				}
 				result = analyze.BuildMerchantComparison(currentRecords, previousRecords, analyzeLimit)
 				return map[string]any{"period": current, "previous_period": previous, "comparison": result}, nil

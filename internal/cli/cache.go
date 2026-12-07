@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/thedavidweng/monarchmoney-cli/internal/cache"
 	"github.com/thedavidweng/monarchmoney-cli/internal/config"
@@ -88,13 +89,51 @@ hledger journal.`,
 		}
 		defer cacheStore.Close()
 
-		renderer.PrintDiagnostic("Syncing accounts...")
-		accounts, err := svc.ListAccounts(cmd.Context())
-		if err != nil {
-			handleError(renderer, "cache.sync", errors.New(errors.APIError, fmt.Sprintf("failed to sync accounts: %v", err), errors.CatAPI, false, err), start)
+		renderer.PrintDiagnostic("Syncing accounts, transactions, and holdings...")
+		limit := syncLimit
+		if limit <= 0 {
+			limit = 1000
+		}
+
+		var accounts []monarch.Account
+		var txs []monarch.Transaction
+		var holdings []monarch.SecurityHolding
+		var accountsErr, txsErr, holdingsErr error
+		group, groupCtx := errgroup.WithContext(cmd.Context())
+		group.Go(func() error {
+			accounts, accountsErr = svc.ListAccounts(groupCtx)
+			return nil
+		})
+		group.Go(func() error {
+			if syncAll {
+				txs, txsErr = svc.ListAllTransactions(groupCtx, &monarch.ListTransactionsOptions{Limit: limit, StartDate: syncFrom})
+			} else {
+				var listErr error
+				txs, _, listErr = svc.ListTransactions(groupCtx, &monarch.ListTransactionsOptions{Limit: limit, StartDate: syncFrom})
+				txsErr = listErr
+			}
+			return nil
+		})
+		group.Go(func() error {
+			holdings, holdingsErr = svc.ListHoldings(groupCtx)
+			return nil
+		})
+		_ = group.Wait()
+
+		if accountsErr != nil {
+			handleError(renderer, "cache.sync", errors.New(errors.APIError, fmt.Sprintf("failed to sync accounts: %v", accountsErr), errors.CatAPI, false, accountsErr), start)
 			return
 		}
-		var cacheAccs []cache.Account
+		if txsErr != nil {
+			handleError(renderer, "cache.sync", errors.New(errors.APIError, fmt.Sprintf("failed to sync transactions: %v", txsErr), errors.CatAPI, false, txsErr), start)
+			return
+		}
+		if holdingsErr != nil {
+			handleError(renderer, "cache.sync", errors.New(errors.APIError, fmt.Sprintf("failed to sync holdings: %v", holdingsErr), errors.CatAPI, false, holdingsErr), start)
+			return
+		}
+
+		cacheAccs := make([]cache.Account, 0, len(accounts))
 		for _, a := range accounts {
 			updatedAt, err := parseCacheDate(a.UpdatedAt)
 			if err != nil {
@@ -119,22 +158,7 @@ hledger journal.`,
 			return
 		}
 
-		renderer.PrintDiagnostic("Syncing transactions...")
-		limit := syncLimit
-		if limit <= 0 {
-			limit = 1000
-		}
-		var txs []monarch.Transaction
-		if syncAll {
-			txs, err = svc.ListAllTransactions(cmd.Context(), &monarch.ListTransactionsOptions{Limit: limit, StartDate: syncFrom})
-		} else {
-			txs, _, err = svc.ListTransactions(cmd.Context(), &monarch.ListTransactionsOptions{Limit: limit, StartDate: syncFrom})
-		}
-		if err != nil {
-			handleError(renderer, "cache.sync", errors.New(errors.APIError, fmt.Sprintf("failed to sync transactions: %v", err), errors.CatAPI, false, err), start)
-			return
-		}
-		var cacheTxs []cache.Transaction
+		cacheTxs := make([]cache.Transaction, 0, len(txs))
 		for _, t := range txs {
 			date, err := time.Parse("2006-01-02", t.Date)
 			if err != nil {
@@ -176,12 +200,6 @@ hledger journal.`,
 			}
 		}
 
-		renderer.PrintDiagnostic("Syncing holdings...")
-		holdings, err := svc.ListHoldings(cmd.Context())
-		if err != nil {
-			handleError(renderer, "cache.sync", errors.New(errors.APIError, fmt.Sprintf("failed to sync holdings: %v", err), errors.CatAPI, false, err), start)
-			return
-		}
 		cacheHoldings := make([]cache.Holding, len(holdings))
 		for i := range holdings {
 			h := &holdings[i]
