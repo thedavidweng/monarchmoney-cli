@@ -66,6 +66,43 @@ func TestWriteOutputFileAtomicallyGzipRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWriteOutputFileAtomicallyFollowsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires additional privileges on Windows")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "transactions.csv")
+	link := filepath.Join(dir, "transactions-link.csv")
+	if err := os.WriteFile(target, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeOutputFileAtomically(link, false, func(w io.Writer) error {
+		_, err := w.Write([]byte("new\n"))
+		return err
+	}); err != nil {
+		t.Fatalf("writeOutputFileAtomically() error = %v", err)
+	}
+
+	resolved, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("output path is no longer a symlink: %v", err)
+	}
+	if resolved != target {
+		t.Fatalf("symlink target = %q, want %q", resolved, target)
+	}
+	contents, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != "new\n" {
+		t.Fatalf("target contents = %q, want new CSV", contents)
+	}
+}
+
 func TestWriteOutputFileAtomicallyWriteFailureCleansUp(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "broken.csv")

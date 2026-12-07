@@ -26,7 +26,32 @@ func gzipOutputPath(path string) string {
 	return path + ".gz"
 }
 
+func resolveOutputSymlinks(path string) (string, error) {
+	current := path
+	for range 255 {
+		target, err := os.Readlink(current)
+		if err != nil {
+			parent, parentErr := filepath.EvalSymlinks(filepath.Dir(current))
+			if parentErr == nil {
+				return filepath.Join(parent, filepath.Base(current)), nil
+			}
+			return current, nil
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(current), target)
+		}
+		current = target
+	}
+	return "", fmt.Errorf("too many levels of symbolic links resolving %q", path)
+}
+
 func writeOutputFileAtomically(path string, compress bool, write func(io.Writer) error) error {
+	resolvedPath, err := resolveOutputSymlinks(path)
+	if err != nil {
+		return err
+	}
+	path = resolvedPath
+
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
