@@ -6,6 +6,7 @@ import (
 	stderrors "errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -72,11 +73,15 @@ func TestWriteOutputFileAtomicallyFollowsSymlink(t *testing.T) {
 	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "transactions.csv")
-	link := filepath.Join(dir, "transactions-link.csv")
+	linkDir := filepath.Join(dir, "links")
+	if err := os.Mkdir(linkDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(linkDir, "transactions-link.csv")
 	if err := os.WriteFile(target, []byte("old\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, link); err != nil {
+	if err := os.Symlink("../transactions.csv", link); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,8 +96,8 @@ func TestWriteOutputFileAtomicallyFollowsSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("output path is no longer a symlink: %v", err)
 	}
-	if resolved != target {
-		t.Fatalf("symlink target = %q, want %q", resolved, target)
+	if resolved != "../transactions.csv" {
+		t.Fatalf("symlink target = %q, want relative target to be preserved", resolved)
 	}
 	contents, err := os.ReadFile(target)
 	if err != nil {
@@ -103,21 +108,32 @@ func TestWriteOutputFileAtomicallyFollowsSymlink(t *testing.T) {
 	}
 }
 
-func TestWriteOutputFileAtomicallyRejectsUnsafeSymlinksAndDirectories(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink creation requires additional privileges on Windows")
-	}
+func TestWriteOutputFileAtomicallyRejectsDirectory(t *testing.T) {
 	dir := t.TempDir()
-	unsafe := filepath.Join(dir, "unsafe.csv")
-	if err := os.Symlink("../outside.csv", unsafe); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeOutputFileAtomically(unsafe, false, func(w io.Writer) error { return nil }); err == nil {
-		t.Fatal("unsafe symlink was accepted")
-	}
-
 	if err := writeOutputFileAtomically(dir, false, func(w io.Writer) error { return nil }); err == nil {
 		t.Fatal("directory output path was accepted")
+	}
+}
+
+func TestWriteOutputFileAtomicallyRejectsNamedPipe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mkfifo is unavailable on Windows")
+	}
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "export.fifo")
+	if err := exec.Command("mkfifo", fifo).Run(); err != nil {
+		t.Fatalf("mkfifo() error = %v", err)
+	}
+
+	if err := writeOutputFileAtomically(fifo, false, func(w io.Writer) error { return nil }); err == nil {
+		t.Fatal("named pipe output path was accepted")
+	}
+	info, err := os.Lstat(fifo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatal("named pipe was replaced")
 	}
 }
 

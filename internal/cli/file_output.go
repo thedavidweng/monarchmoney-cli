@@ -40,6 +40,9 @@ func resolveOutputSymlinks(path string) (string, error) {
 			if info.IsDir() {
 				return "", fmt.Errorf("output path %q is a directory", path)
 			}
+			if !info.Mode().IsRegular() {
+				return "", fmt.Errorf("output path %q is not a regular file", path)
+			}
 			return current, nil
 		}
 
@@ -48,11 +51,6 @@ func resolveOutputSymlinks(path string) (string, error) {
 			return "", err
 		}
 		if !filepath.IsAbs(target) {
-			for _, part := range strings.Split(filepath.ToSlash(target), "/") {
-				if part == ".." {
-					return "", fmt.Errorf("output symlink %q contains an unsafe parent traversal", current)
-				}
-			}
 			target = filepath.Join(filepath.Dir(current), target)
 		}
 		current = filepath.Clean(target)
