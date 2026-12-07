@@ -223,6 +223,9 @@ func TestCacheSyncFailsWhenTransactionsAPIFails(t *testing.T) {
 				Body:       io.NopCloser(bytes.NewReader(nil)),
 			}, nil
 		}
+		if gqlReq.OperationName == "Web_GetHoldings" {
+			return testutil.JSONResponse(`{"data":{"portfolio":{"aggregateHoldings":{"edges":[]}}}}`), nil
+		}
 		t.Fatalf("unexpected operation %q", gqlReq.OperationName)
 		return nil, nil
 	})
