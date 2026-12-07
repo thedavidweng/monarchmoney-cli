@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -118,6 +119,51 @@ func TestTransactionsExportJSONStdoutRemainsReadable(t *testing.T) {
 	}
 	if !env.OK || len(env.Data) != 1 || env.Data[0].ID != "tx_1" || env.Data[0].Merchant != "Café" {
 		t.Fatalf("envelope = %+v", env)
+	}
+}
+
+func TestTransactionsExportCSVFileIsAtomicAndPrivate(t *testing.T) {
+	dir := t.TempDir()
+	exitCode := withCacheCommandTestDefaults(t, filepath.Join(dir, "session.json"), filepath.Join(dir, "cache.sqlite"))
+	saveTestSession(t, filepath.Join(dir, "session.json"))
+	withTransactionExportFlags(t)
+	transactionsExportCmd.SetContext(context.Background())
+	mockTransactionExportTransport(t)
+	format = "csv"
+	outputFile = filepath.Join(dir, "transactions.csv")
+
+	out := captureStdout(t, func() {
+		transactionsExportCmd.Run(transactionsExportCmd, nil)
+	})
+
+	if *exitCode != 0 {
+		t.Fatalf("exitCode = %d; output=%q", *exitCode, out)
+	}
+	plain, err := os.ReadFile(outputFile)
+	if err != nil {
+		t.Fatalf("CSV export missing: %v", err)
+	}
+	text := string(plain)
+	for _, want := range []string{"Date,ID,AccountID", "2026-05-09,tx_1,acc_1,Café", "multilingual notes"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("CSV missing %q:\n%s", want, text)
+		}
+	}
+	info, err := os.Stat(outputFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("permissions = %o, want 600", info.Mode().Perm())
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".tmp-") {
+			t.Fatalf("temporary export remains: %s", entry.Name())
+		}
 	}
 }
 
