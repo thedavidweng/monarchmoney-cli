@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
@@ -50,6 +51,14 @@ func openStore(path string, migrate func(*sql.DB) error) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err := db.Exec("PRAGMA synchronous=NORMAL"); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = db.Close()
@@ -77,12 +86,16 @@ func (s *Store) SaveAccounts(accounts []Account) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	const stmt = `INSERT OR REPLACE INTO accounts
+	insertStmt, err := tx.Prepare(`INSERT OR REPLACE INTO accounts
 		(id, display_name, account_type, type_group, display_balance, current_balance, is_manual, is_hidden, is_closed, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insertStmt.Close() }()
 	for i := range accounts {
 		a := &accounts[i]
-		if _, err := tx.Exec(stmt, a.ID, a.DisplayName, a.AccountType, a.TypeGroup, a.DisplayBalance, a.CurrentBalance,
+		if _, err := insertStmt.Exec(a.ID, a.DisplayName, a.AccountType, a.TypeGroup, a.DisplayBalance, a.CurrentBalance,
 			boolToInt(a.IsManual), boolToInt(a.IsHidden), boolToInt(a.IsClosed), a.UpdatedAt.UTC().Format(time.RFC3339)); err != nil {
 			return err
 		}
@@ -99,35 +112,55 @@ func (s *Store) SaveTransactions(txs []Transaction) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	const stmt = `INSERT OR REPLACE INTO transactions
+	insertTx, err := tx.Prepare(`INSERT OR REPLACE INTO transactions
 		(id, date, amount, merchant, plaid_name, provider_description, category, category_group, category_group_type,
 		 notes, hide_from_reports, is_recurring, pending, review_status, needs_review, goal_id, goal_name, account_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	const deleteTags = `DELETE FROM transaction_tags WHERE transaction_id = ?`
-	const insertTag = `INSERT OR REPLACE INTO transaction_tags (transaction_id, tag_id, name) VALUES (?, ?, ?)`
-	const deleteSplits = `DELETE FROM transaction_splits WHERE transaction_id = ?`
-	const insertSplit = `INSERT OR REPLACE INTO transaction_splits (id, transaction_id, amount, category, merchant, notes) VALUES (?, ?, ?, ?, ?, ?)`
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insertTx.Close() }()
+	deleteTags, err := tx.Prepare(`DELETE FROM transaction_tags WHERE transaction_id = ?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = deleteTags.Close() }()
+	insertTag, err := tx.Prepare(`INSERT OR REPLACE INTO transaction_tags (transaction_id, tag_id, name) VALUES (?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insertTag.Close() }()
+	deleteSplits, err := tx.Prepare(`DELETE FROM transaction_splits WHERE transaction_id = ?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = deleteSplits.Close() }()
+	insertSplit, err := tx.Prepare(`INSERT OR REPLACE INTO transaction_splits (id, transaction_id, amount, category, merchant, notes) VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insertSplit.Close() }()
 	for i := range txs {
 		t := &txs[i]
-		if _, err := tx.Exec(stmt, t.ID, t.Date.UTC().Format(time.RFC3339), t.Amount, t.Merchant, t.PlaidName,
+		if _, err := insertTx.Exec(t.ID, t.Date.UTC().Format(time.RFC3339), t.Amount, t.Merchant, t.PlaidName,
 			t.ProviderDescription, t.Category, t.CategoryGroup, t.CategoryGroupType, t.Notes,
 			boolToInt(t.HideFromReports), boolToInt(t.IsRecurring), boolToInt(t.Pending), t.ReviewStatus,
 			boolToInt(t.NeedsReview), t.GoalID, t.GoalName, t.AccountID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(deleteTags, t.ID); err != nil {
+		if _, err := deleteTags.Exec(t.ID); err != nil {
 			return err
 		}
 		for _, tag := range t.Tags {
-			if _, err := tx.Exec(insertTag, t.ID, tag.ID, tag.Name); err != nil {
+			if _, err := insertTag.Exec(t.ID, tag.ID, tag.Name); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Exec(deleteSplits, t.ID); err != nil {
+		if _, err := deleteSplits.Exec(t.ID); err != nil {
 			return err
 		}
 		for _, split := range t.Splits {
-			if _, err := tx.Exec(insertSplit, split.ID, t.ID, split.Amount, split.Category, split.Merchant, split.Notes); err != nil {
+			if _, err := insertSplit.Exec(split.ID, t.ID, split.Amount, split.Category, split.Merchant, split.Notes); err != nil {
 				return err
 			}
 		}
@@ -144,10 +177,14 @@ func (s *Store) SaveHoldings(holdings []Holding) error {
 	if _, err := tx.Exec(`DELETE FROM holdings`); err != nil {
 		return err
 	}
-	const stmt = `INSERT OR REPLACE INTO holdings (id, ticker, name, quantity, basis, value, account_id) VALUES (?, ?, ?, ?, ?, ?, ?)`
+	insertStmt, err := tx.Prepare(`INSERT OR REPLACE INTO holdings (id, ticker, name, quantity, basis, value, account_id) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insertStmt.Close() }()
 	for i := range holdings {
 		h := &holdings[i]
-		if _, err := tx.Exec(stmt, h.ID, h.Ticker, h.Name, h.Quantity, h.Basis, h.Value, h.AccountID); err != nil {
+		if _, err := insertStmt.Exec(h.ID, h.Ticker, h.Name, h.Quantity, h.Basis, h.Value, h.AccountID); err != nil {
 			return err
 		}
 	}
@@ -231,6 +268,14 @@ func (s *Store) Transactions() ([]Transaction, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
+	txs, err := scanTransactions(rows)
+	if err != nil {
+		return nil, err
+	}
+	return txs, s.attachRelations(txs, false)
+}
+
+func scanTransactions(rows *sql.Rows) ([]Transaction, error) {
 	var txs []Transaction
 	for rows.Next() {
 		var (
@@ -257,61 +302,70 @@ func (s *Store) Transactions() ([]Transaction, error) {
 		t.NeedsReview = needsReview == 1
 		txs = append(txs, t)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	if err := s.attachTags(txs); err != nil {
-		return nil, err
-	}
-	return txs, s.attachSplits(txs)
+	return txs, rows.Err()
 }
 
-func (s *Store) attachTags(txs []Transaction) error {
-	rows, err := s.db.Query(`SELECT transaction_id, tag_id, name FROM transaction_tags ORDER BY transaction_id, name`)
-	if err != nil {
-		return err
+const maxScopedRelationResults = 500
+
+func (s *Store) attachRelations(txs []Transaction, scoped bool) error {
+	if len(txs) == 0 {
+		return nil
 	}
-	defer func() { _ = rows.Close() }()
 	byID := make(map[string]int, len(txs))
 	for i := range txs {
 		byID[txs[i].ID] = i
 	}
-	for rows.Next() {
+	where, args := transactionRelationScope(txs, scoped)
+
+	tagRows, err := s.db.Query(`SELECT transaction_id, tag_id, name FROM transaction_tags`+where+` ORDER BY transaction_id, name`, args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tagRows.Close() }()
+	for tagRows.Next() {
 		var txID, tagID, name string
-		if err := rows.Scan(&txID, &tagID, &name); err != nil {
+		if err := tagRows.Scan(&txID, &tagID, &name); err != nil {
 			return err
 		}
 		if i, ok := byID[txID]; ok {
 			txs[i].Tags = append(txs[i].Tags, Tag{ID: tagID, Name: name})
 		}
 	}
-	return rows.Err()
-}
+	if err := tagRows.Err(); err != nil {
+		return err
+	}
 
-func (s *Store) attachSplits(txs []Transaction) error {
-	rows, err := s.db.Query(`SELECT id, transaction_id, amount, category, merchant, notes FROM transaction_splits ORDER BY transaction_id, id`)
+	splitRows, err := s.db.Query(`SELECT id, transaction_id, amount, category, merchant, notes FROM transaction_splits`+where+` ORDER BY transaction_id, id`, args...)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	byID := make(map[string]int, len(txs))
-	for i := range txs {
-		byID[txs[i].ID] = i
-	}
-	for rows.Next() {
+	defer func() { _ = splitRows.Close() }()
+	for splitRows.Next() {
 		var (
 			sp   Split
 			txID string
 		)
-		if err := rows.Scan(&sp.ID, &txID, &sp.Amount, &sp.Category, &sp.Merchant, &sp.Notes); err != nil {
+		if err := splitRows.Scan(&sp.ID, &txID, &sp.Amount, &sp.Category, &sp.Merchant, &sp.Notes); err != nil {
 			return err
 		}
 		if i, ok := byID[txID]; ok {
 			txs[i].Splits = append(txs[i].Splits, sp)
 		}
 	}
-	return rows.Err()
+	return splitRows.Err()
+}
+
+func transactionRelationScope(txs []Transaction, scoped bool) (where string, args []any) {
+	if !scoped || len(txs) > maxScopedRelationResults {
+		return "", nil
+	}
+	placeholders := make([]string, len(txs))
+	args = make([]any, len(txs))
+	for i := range txs {
+		placeholders[i] = "?"
+		args[i] = txs[i].ID
+	}
+	return " WHERE transaction_id IN (" + strings.Join(placeholders, ",") + ")", args
 }
 
 func (s *Store) Holdings() ([]Holding, error) {
@@ -348,40 +402,11 @@ func (s *Store) SearchTransactions(query string) ([]Transaction, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	var txs []Transaction
-	for rows.Next() {
-		var (
-			t           Transaction
-			date        string
-			pending     int
-			needsReview int
-			hideReports int
-			recurring   int
-		)
-		if err := rows.Scan(&t.ID, &date, &t.Amount, &t.Merchant, &t.PlaidName, &t.ProviderDescription, &t.Category,
-			&t.CategoryGroup, &t.CategoryGroupType, &t.Notes, &hideReports, &recurring, &pending, &t.ReviewStatus,
-			&needsReview, &t.GoalID, &t.GoalName, &t.AccountID); err != nil {
-			return nil, err
-		}
-		parsed, err := time.Parse(time.RFC3339, date)
-		if err != nil {
-			return nil, err
-		}
-		t.Date = parsed
-		t.Pending = pending == 1
-		t.HideFromReports = hideReports == 1
-		t.IsRecurring = recurring == 1
-		t.NeedsReview = needsReview == 1
-		txs = append(txs, t)
-	}
-	if err := rows.Err(); err != nil {
+	txs, err := scanTransactions(rows)
+	if err != nil {
 		return nil, err
 	}
-
-	if err := s.attachTags(txs); err != nil {
-		return nil, err
-	}
-	return txs, s.attachSplits(txs)
+	return txs, s.attachRelations(txs, true)
 }
 
 func (s *Store) Cleanup(before string) (int64, error) {
@@ -411,13 +436,10 @@ func (s *Store) Cleanup(before string) (int64, error) {
 
 func (s *Store) GetStats() (map[string]any, error) {
 	var accCount, txCount, holdingCount int64
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM accounts`).Scan(&accCount); err != nil {
-		return nil, err
-	}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM transactions`).Scan(&txCount); err != nil {
-		return nil, err
-	}
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM holdings`).Scan(&holdingCount); err != nil {
+	if err := s.db.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM accounts),
+		(SELECT COUNT(*) FROM transactions),
+		(SELECT COUNT(*) FROM holdings)`).Scan(&accCount, &txCount, &holdingCount); err != nil {
 		return nil, err
 	}
 
