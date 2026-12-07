@@ -39,14 +39,16 @@ func writeOutputFileAtomically(path string, compress bool, write func(io.Writer)
 		}
 	}()
 
-	out := io.Writer(tmp)
+	var out io.Writer
 	var buffered *bufio.Writer
 	var zipped *gzip.Writer
 	if compress {
 		zipped = gzip.NewWriter(tmp)
 		buffered = bufio.NewWriter(zipped)
-		out = buffered
+	} else {
+		buffered = bufio.NewWriterSize(tmp, 64*1024)
 	}
+	out = buffered
 
 	writeErr := write(out)
 	if buffered != nil {
