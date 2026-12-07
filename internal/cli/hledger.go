@@ -122,18 +122,19 @@ func writeJournal(store *cache.Store, path string, compress bool) (backupResult,
 		Holdings:     holdings,
 		Anchor:       backupAnchor(store, txs),
 	}
-	warnings := backupWarnings(store, data)
+	journal := hledger.Prepare(data)
+	warnings := backupWarnings(store, journal)
 	if err := writeOutputFileAtomically(path, compress, func(w io.Writer) error {
-		return hledger.Write(data, w)
+		return journal.Write(w)
 	}); err != nil {
 		return backupResult{}, nil, err
 	}
 	return backupResult{accounts: len(accounts), transactions: len(txs), holdings: len(holdings)}, warnings, nil
 }
 
-func backupWarnings(store *cache.Store, data *hledger.Data) []string {
+func backupWarnings(store *cache.Store, journal *hledger.Journal) []string {
 	var warnings []string
-	gaps := hledger.BalanceGaps(data)
+	gaps := journal.BalanceGaps()
 	if len(gaps) > 0 {
 		total := int64(0)
 		for _, gap := range gaps {

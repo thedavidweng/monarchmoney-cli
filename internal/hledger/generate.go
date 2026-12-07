@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,7 +34,15 @@ type journalWriter interface {
 
 type trackedJournalWriter struct {
 	w   io.Writer
+	bw  io.ByteWriter
 	err error
+	buf [1]byte
+}
+
+func newTrackedJournalWriter(w io.Writer) *trackedJournalWriter {
+	tw := &trackedJournalWriter{w: w}
+	tw.bw, _ = w.(io.ByteWriter)
+	return tw
 }
 
 func (w *trackedJournalWriter) Write(p []byte) (int, error) {
@@ -51,25 +60,42 @@ func (w *trackedJournalWriter) WriteByte(c byte) error {
 	if w.err != nil {
 		return w.err
 	}
-	_, err := w.w.Write([]byte{c})
+	var err error
+	if w.bw != nil {
+		err = w.bw.WriteByte(c)
+	} else {
+		w.buf[0] = c
+		_, err = w.w.Write(w.buf[:])
+	}
 	if err != nil {
 		w.err = err
 	}
 	return err
 }
 
+type transactionText struct {
+	title               string
+	notes               string
+	plaidName           string
+	providerDescription string
+	goal                string
+}
+
 type generator struct {
-	accounts  []cache.Account
-	byID      map[string]cache.Account
-	txIndex   map[string]int
-	txs       []cache.Transaction
-	holdings  []cache.Holding
-	investMap map[string][]cache.Holding
-	names     map[string]string
-	order     []string
-	pairs     map[string]string
-	computed  map[string]int64
-	anchor    time.Time
+	accounts      []cache.Account
+	byID          map[string]cache.Account
+	txIndex       map[string]int
+	txText        map[string]transactionText
+	txs           []cache.Transaction
+	holdings      []cache.Holding
+	investMap     map[string][]cache.Holding
+	names         map[string]string
+	order         []string
+	pairs         map[string]string
+	computed      map[string]int64
+	slugCache     map[string]string
+	categoryCache map[string]string
+	anchor        time.Time
 }
 
 type Gap struct {
@@ -77,14 +103,43 @@ type Gap struct {
 	Cents   int64
 }
 
+// Journal is a prepared hledger journal that can be inspected or written
+// repeatedly without recomputing account names, transfer pairing, or balances.
+type Journal struct {
+	g *generator
+}
+
+// Prepare normalizes data and computes the derived state needed to write a journal.
+func Prepare(data *Data) *Journal {
+	return &Journal{g: prepare(data)}
+}
+
+// BalanceGaps reports non-investment accounts whose cached transaction history
+// does not explain their Monarch balance.
+func (j *Journal) BalanceGaps() []Gap {
+	gaps, _ := j.g.balanceGaps()
+	return gaps
+}
+
+// Write streams the prepared journal to w.
+func (j *Journal) Write(w io.Writer) error {
+	tw := newTrackedJournalWriter(w)
+	j.g.write(tw)
+	return tw.err
+}
+
+// String renders the prepared journal.
+func (j *Journal) String() string {
+	var b strings.Builder
+	_ = j.Write(&b)
+	return b.String()
+}
+
 // BalanceGaps reports non-investment accounts whose cached transaction history
 // does not explain their Monarch balance. Each gap becomes an opening-balance
 // true-up through equity:monarch:opening in the generated journal, and usually
 // means the institution feed does not cover the account's full lifetime.
-func BalanceGaps(data *Data) []Gap {
-	gaps, _ := prepare(data).balanceGaps()
-	return gaps
-}
+func BalanceGaps(data *Data) []Gap { return Prepare(data).BalanceGaps() }
 
 func (g *generator) balanceGaps() (gaps []Gap, total int64) {
 	for _, id := range g.order {
@@ -102,11 +157,14 @@ func (g *generator) balanceGaps() (gaps []Gap, total int64) {
 
 func prepare(data *Data) *generator {
 	g := &generator{
-		byID:      make(map[string]cache.Account),
-		txIndex:   make(map[string]int),
-		investMap: make(map[string][]cache.Holding),
-		names:     make(map[string]string),
-		anchor:    data.Anchor,
+		byID:          make(map[string]cache.Account),
+		txIndex:       make(map[string]int),
+		txText:        make(map[string]transactionText),
+		investMap:     make(map[string][]cache.Holding),
+		names:         make(map[string]string),
+		slugCache:     make(map[string]string),
+		categoryCache: make(map[string]string),
+		anchor:        data.Anchor,
 	}
 
 	g.accounts = append(g.accounts, data.Accounts...)
@@ -134,7 +192,15 @@ func prepare(data *Data) *generator {
 		return g.txs[i].ID < g.txs[j].ID
 	})
 	for i := range g.txs {
-		g.txIndex[g.txs[i].ID] = i
+		t := &g.txs[i]
+		g.txIndex[t.ID] = i
+		g.txText[t.ID] = transactionText{
+			title:               title(t),
+			notes:               oneline(t.Notes),
+			plaidName:           oneline(t.PlaidName),
+			providerDescription: oneline(t.ProviderDescription),
+			goal:                strings.TrimSpace(oneline(t.GoalName) + " " + t.GoalID),
+		}
 	}
 
 	for _, h := range data.Holdings {
@@ -170,22 +236,12 @@ func prepare(data *Data) *generator {
 	return g
 }
 
-func Generate(data *Data) string {
-	var b strings.Builder
-	generate(data, &b)
-	return b.String()
-}
+func Generate(data *Data) string { return Prepare(data).String() }
 
 // Write streams a generated journal to w.
-func Write(data *Data, w io.Writer) error {
-	tw := &trackedJournalWriter{w: w}
-	generate(data, tw)
-	return tw.err
-}
+func Write(data *Data, w io.Writer) error { return Prepare(data).Write(w) }
 
-func generate(data *Data, b journalWriter) {
-	g := prepare(data)
-
+func (g *generator) write(b journalWriter) {
 	_, _ = b.Write([]byte(header))
 	_ = b.WriteByte('\n')
 	if len(g.accounts) == 0 && len(g.txs) == 0 && len(g.holdings) == 0 {
@@ -235,7 +291,7 @@ func (g *generator) computeBalances() {
 func (g *generator) deriveNames() {
 	used := make(map[string]bool)
 	for _, a := range g.accounts {
-		base := accountPrefix(a.TypeGroup) + ":monarch:" + slugify(a.DisplayName)
+		base := accountPrefix(a.TypeGroup) + ":monarch:" + g.slugify(a.DisplayName)
 		name := base
 		for n := int64(2); used[name]; n++ {
 			name = fmt.Sprintf("%s-%d", base, n)
@@ -308,13 +364,16 @@ func (g *generator) writeAccounts(b journalWriter) {
 		if acc.AccountType != "" {
 			fmt.Fprintf(b, "    ; monarch-type: %s\n", acc.AccountType)
 		}
-		var flags []string
-		for flag, set := range map[string]bool{"closed": acc.IsClosed, "hidden": acc.IsHidden, "manual": acc.IsManual} {
-			if set {
-				flags = append(flags, flag)
-			}
+		flags := make([]string, 0, 3)
+		if acc.IsClosed {
+			flags = append(flags, "closed")
 		}
-		sort.Strings(flags)
+		if acc.IsHidden {
+			flags = append(flags, "hidden")
+		}
+		if acc.IsManual {
+			flags = append(flags, "manual")
+		}
 		if len(flags) > 0 {
 			fmt.Fprintf(b, "    ; monarch-flags: %s\n", strings.Join(flags, ","))
 		}
@@ -366,7 +425,7 @@ func (g *generator) writeTransactions(b journalWriter) {
 		if paired && t.ID > partnerID {
 			continue
 		}
-		fmt.Fprintf(b, "%s %s\n", t.Date.Format("2006-01-02"), title(t))
+		fmt.Fprintf(b, "%s %s\n", t.Date.Format("2006-01-02"), g.txText[t.ID].title)
 		var partner *cache.Transaction
 		if paired && t.ID <= partnerID {
 			partner = &g.txs[g.txIndex[partnerID]]
@@ -392,15 +451,16 @@ func (g *generator) writeMetadata(b journalWriter, t, partner *cache.Transaction
 	if partnerID := g.pairs[t.ID]; partnerID != "" && t.ID < partnerID {
 		fmt.Fprintf(b, "    ; transfer-partner: %s\n", partnerID)
 	}
-	if note := oneline(t.Notes); note != "" {
-		fmt.Fprintf(b, "    ; note: %s\n", note)
+	text := g.txText[t.ID]
+	if text.notes != "" {
+		fmt.Fprintf(b, "    ; note: %s\n", text.notes)
 	}
-	head := title(t)
-	if name := oneline(t.PlaidName); name != "" && !strings.EqualFold(name, head) {
-		fmt.Fprintf(b, "    ; plaid-name: %s\n", name)
+	head := text.title
+	if text.plaidName != "" && !strings.EqualFold(text.plaidName, head) {
+		fmt.Fprintf(b, "    ; plaid-name: %s\n", text.plaidName)
 	}
-	if name := oneline(t.ProviderDescription); name != "" && !strings.EqualFold(name, head) {
-		fmt.Fprintf(b, "    ; provider-description: %s\n", name)
+	if text.providerDescription != "" && !strings.EqualFold(text.providerDescription, head) {
+		fmt.Fprintf(b, "    ; provider-description: %s\n", text.providerDescription)
 	}
 	names := tagNames(t.Tags, nil)
 	sort.Strings(names)
@@ -408,7 +468,7 @@ func (g *generator) writeMetadata(b journalWriter, t, partner *cache.Transaction
 		fmt.Fprintf(b, "    ; tag: %s\n", name)
 	}
 	if t.GoalName != "" || t.GoalID != "" {
-		fmt.Fprintf(b, "    ; goal: %s\n", strings.TrimSpace(oneline(t.GoalName)+" "+t.GoalID))
+		fmt.Fprintf(b, "    ; goal: %s\n", text.goal)
 	}
 	if t.ReviewStatus != "" && !strings.EqualFold(t.ReviewStatus, "reviewed") {
 		fmt.Fprintf(b, "    ; review-status: %s\n", oneline(t.ReviewStatus))
@@ -422,23 +482,23 @@ func (g *generator) writeMetadata(b journalWriter, t, partner *cache.Transaction
 	if partner == nil {
 		return
 	}
-	headPartner := title(partner)
-	if note := oneline(partner.Notes); note != "" && note != oneline(t.Notes) {
-		fmt.Fprintf(b, "    ; partner-note: %s\n", note)
+	partnerText := g.txText[partner.ID]
+	headPartner := partnerText.title
+	if partnerText.notes != "" && partnerText.notes != text.notes {
+		fmt.Fprintf(b, "    ; partner-note: %s\n", partnerText.notes)
 	}
-	if name := oneline(partner.PlaidName); name != "" && !strings.EqualFold(name, head) && !strings.EqualFold(name, headPartner) {
-		fmt.Fprintf(b, "    ; partner-plaid-name: %s\n", name)
+	if partnerText.plaidName != "" && !strings.EqualFold(partnerText.plaidName, head) && !strings.EqualFold(partnerText.plaidName, headPartner) {
+		fmt.Fprintf(b, "    ; partner-plaid-name: %s\n", partnerText.plaidName)
 	}
-	if name := oneline(partner.ProviderDescription); name != "" && !strings.EqualFold(name, head) && !strings.EqualFold(name, headPartner) {
-		fmt.Fprintf(b, "    ; partner-provider-description: %s\n", name)
+	if partnerText.providerDescription != "" && !strings.EqualFold(partnerText.providerDescription, head) && !strings.EqualFold(partnerText.providerDescription, headPartner) {
+		fmt.Fprintf(b, "    ; partner-provider-description: %s\n", partnerText.providerDescription)
 	}
 	for _, name := range tagNames(partner.Tags, t.Tags) {
 		fmt.Fprintf(b, "    ; tag: %s\n", name)
 	}
 	if partner.GoalName != "" || partner.GoalID != "" {
-		goal := strings.TrimSpace(oneline(partner.GoalName) + " " + partner.GoalID)
-		if goal != strings.TrimSpace(oneline(t.GoalName)+" "+t.GoalID) {
-			fmt.Fprintf(b, "    ; partner-goal: %s\n", goal)
+		if partnerText.goal != text.goal {
+			fmt.Fprintf(b, "    ; partner-goal: %s\n", partnerText.goal)
 		}
 	}
 }
@@ -463,19 +523,20 @@ func (g *generator) categoryPostings(b journalWriter, t *cache.Transaction) {
 		groupType = "income"
 	}
 	sum := int64(0)
+	text := g.txText[t.ID]
 	if len(t.Splits) > 0 {
 		for _, sp := range t.Splits {
 			c := cents(sp.Amount)
 			sum += c
-			line := fmt.Sprintf("%s  %s", categoryName(sp.Category, groupType), dollars(-c))
-			if detail := splitDetail(&sp, t); detail != "" {
+			line := fmt.Sprintf("%s  %s", g.categoryName(sp.Category, groupType), dollars(-c))
+			if detail := splitDetail(&sp, text.title, text.notes); detail != "" {
 				line += "  ; " + detail
 			}
 			fmt.Fprintf(b, "    %s\n", line)
 		}
 	} else {
 		sum = cents(t.Amount)
-		g.posting(b, categoryName(t.Category, groupType), dollars(-sum))
+		g.posting(b, g.categoryName(t.Category, groupType), dollars(-sum))
 	}
 	g.posting(b, g.names[t.AccountID], dollars(sum))
 }
@@ -598,30 +659,45 @@ func accountPrefix(group string) string {
 	}
 }
 
-func categoryName(category, groupType string) string {
-	root := slugify(category)
+func (g *generator) categoryName(category, groupType string) string {
+	key := category + "\x00" + groupType
+	if name, ok := g.categoryCache[key]; ok {
+		return name
+	}
+	root := g.slugify(category)
 	if root == "unnamed" {
 		root = "uncategorized"
 	}
+	name := "expenses:" + root
 	if strings.EqualFold(groupType, "income") {
-		return "income:" + root
+		name = "income:" + root
 	}
-	return "expenses:" + root
+	g.categoryCache[key] = name
+	return name
 }
 
 func oneline(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func splitDetail(sp *cache.Split, t *cache.Transaction) string {
+func splitDetail(sp *cache.Split, title, notes string) string {
 	var parts []string
-	if m := oneline(sp.Merchant); m != "" && !strings.EqualFold(m, title(t)) {
+	if m := oneline(sp.Merchant); m != "" && !strings.EqualFold(m, title) {
 		parts = append(parts, "merchant: "+m)
 	}
-	if n := oneline(sp.Notes); n != "" && n != oneline(t.Notes) {
+	if n := oneline(sp.Notes); n != "" && n != notes {
 		parts = append(parts, "note: "+n)
 	}
 	return strings.Join(parts, " | ")
+}
+
+func (g *generator) slugify(name string) string {
+	if slug, ok := g.slugCache[name]; ok {
+		return slug
+	}
+	slug := slugify(name)
+	g.slugCache[name] = slug
+	return slug
 }
 
 func slugify(name string) string {
@@ -663,12 +739,27 @@ func cents(v float64) int64 {
 }
 
 func money(c int64) string {
-	sign := ""
-	if c < 0 {
-		sign = "-"
+	negative := c < 0
+	if negative {
 		c = -c
 	}
-	return fmt.Sprintf("%s%d.%02d", sign, c/100, c%100)
+	capacity := 8
+	if negative {
+		capacity++
+	}
+	b := make([]byte, 0, capacity)
+	if negative {
+		b = append(b, '-')
+	}
+	b = strconv.AppendInt(b, c/100, 10)
+	b = append(b, '.')
+	if remainder := c % 100; remainder < 10 {
+		b = append(b, '0')
+		b = strconv.AppendInt(b, remainder, 10)
+	} else {
+		b = strconv.AppendInt(b, remainder, 10)
+	}
+	return string(b)
 }
 
 // FormatCents renders a cent amount as a dollar string.

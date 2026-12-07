@@ -2,6 +2,7 @@ package hledger
 
 import (
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -595,5 +596,102 @@ func TestWriteMatchesGenerateAndPropagatesWriterErrors(t *testing.T) {
 	}
 	if err := Write(data, failingJournalWriter{}); !strings.Contains(err.Error(), errJournalWrite.Error()) {
 		t.Fatalf("Write() error = %v, want writer failure", err)
+	}
+}
+
+func TestPrepareReusesComputedState(t *testing.T) {
+	data := benchmarkData()
+	journal := Prepare(data)
+	var first, second strings.Builder
+	if err := journal.Write(&first); err != nil {
+		t.Fatalf("Journal.Write() error = %v", err)
+	}
+	if err := journal.Write(&second); err != nil {
+		t.Fatalf("Journal.Write() error = %v", err)
+	}
+	if first.String() != second.String() || first.String() != journal.String() {
+		t.Fatal("prepared journal writes differ")
+	}
+	if len(journal.BalanceGaps()) == 0 {
+		t.Fatal("prepared journal did not retain balance gap state")
+	}
+}
+
+func benchmarkData() *Data {
+	accounts := make([]cache.Account, 0, 12)
+	for i := 0; i < 10; i++ {
+		accounts = append(accounts, cache.Account{
+			ID:             fmt.Sprintf("acc_%02d", i),
+			DisplayName:    fmt.Sprintf("Account %02d", i),
+			AccountType:    "checking",
+			TypeGroup:      "asset",
+			CurrentBalance: float64(1000 + i*137),
+			IsManual:       i%5 == 0,
+			IsHidden:       i%7 == 0,
+		})
+	}
+	accounts = append(accounts,
+		cache.Account{ID: "acc_cc", DisplayName: "Credit Card", AccountType: "credit", TypeGroup: "liability", CurrentBalance: -842.19},
+		cache.Account{ID: "acc_inv", DisplayName: "Brokerage", AccountType: "brokerage", TypeGroup: "investment", CurrentBalance: 42000},
+	)
+
+	categories := []string{"Dining", "Groceries", "Travel", "Shopping", "Auto", "Home"}
+	txs := make([]cache.Transaction, 0, 1800)
+	start := d("2023-01-01")
+	for i := 0; i < 1800; i++ {
+		accountID := fmt.Sprintf("acc_%02d", i%10)
+		tx := cache.Transaction{
+			ID:                  fmt.Sprintf("tx_%04d", i),
+			Date:                start.AddDate(0, 0, i%730),
+			Amount:              -float64((i%173)+1) / 3,
+			Merchant:            fmt.Sprintf("Merchant %d", i%89),
+			PlaidName:           fmt.Sprintf("PLAID MERCHANT %d", i%89),
+			ProviderDescription: fmt.Sprintf("Provider merchant %d", i%89),
+			Category:            categories[i%len(categories)],
+			CategoryGroupType:   "expense",
+			Notes:               fmt.Sprintf("repeated note %d", i%37),
+			ReviewStatus:        "reviewed",
+			AccountID:           accountID,
+			Tags:                []cache.Tag{{ID: "tag_a", Name: "personal"}, {ID: "tag_b", Name: fmt.Sprintf("tag-%d", i%11)}},
+		}
+		if i%5 == 0 {
+			half := tx.Amount / 2
+			tx.Splits = []cache.Split{
+				{ID: tx.ID + "_a", Amount: half, Category: tx.Category, Merchant: tx.Merchant, Notes: tx.Notes},
+				{ID: tx.ID + "_b", Amount: tx.Amount - half, Category: categories[(i+1)%len(categories)]},
+			}
+		}
+		if i%41 == 0 {
+			tx.CategoryGroupType = "income"
+			tx.Amount = -tx.Amount
+			tx.Splits = nil
+		}
+		txs = append(txs, tx)
+	}
+
+	holdings := []cache.Holding{
+		{ID: "h_vti", Ticker: "VTI", Name: "Vanguard Total Stock Market ETF", Quantity: 42.5, Basis: 9000, Value: 11000, AccountID: "acc_inv"},
+		{ID: "h_vxus", Ticker: "VXUS", Name: "Vanguard Total International Stock ETF", Quantity: 100, Basis: 5000, Value: 5300, AccountID: "acc_inv"},
+		{ID: "h_cash", Ticker: "CUR:USD", Name: "USD", Quantity: 1200, Basis: 1200, Value: 1200, AccountID: "acc_inv"},
+	}
+	return &Data{Accounts: accounts, Transactions: txs, Holdings: holdings, Anchor: d("2026-05-10")}
+}
+
+func BenchmarkGenerate(b *testing.B) {
+	data := benchmarkData()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = Generate(data)
+	}
+}
+
+func BenchmarkWrite(b *testing.B) {
+	journal := Prepare(benchmarkData())
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := journal.Write(io.Discard); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
