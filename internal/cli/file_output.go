@@ -26,8 +26,39 @@ func gzipOutputPath(path string) string {
 	return path + ".gz"
 }
 
+func dirPathNoClean(path string) string {
+	volume := filepath.VolumeName(path)
+	last := -1
+	for i := len(path) - 1; i >= len(volume); i-- {
+		if os.IsPathSeparator(path[i]) {
+			last = i
+			break
+		}
+	}
+	if last < len(volume) {
+		if volume != "" {
+			return volume + "."
+		}
+		return "."
+	}
+	if last == len(volume) {
+		return path[:last+1]
+	}
+	return path[:last]
+}
+
+func joinPathNoClean(dir, elem string) string {
+	if dir == "" || os.IsPathSeparator(dir[len(dir)-1]) {
+		return dir + elem
+	}
+	return dir + string(os.PathSeparator) + elem //nolint:gocritic // filepath.Join cleans ".." before the kernel can resolve symlinked parents
+}
+
 func resolveOutputSymlinks(path string) (string, error) {
-	current := filepath.Clean(path)
+	if path != "" && os.IsPathSeparator(path[len(path)-1]) {
+		return "", fmt.Errorf("output path %q is a directory", path)
+	}
+	current := path
 	for range 255 {
 		info, err := os.Lstat(current)
 		if err != nil {
@@ -51,9 +82,9 @@ func resolveOutputSymlinks(path string) (string, error) {
 			return "", err
 		}
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(current), target)
+			target = joinPathNoClean(dirPathNoClean(current), target)
 		}
-		current = filepath.Clean(target)
+		current = target
 	}
 	return "", fmt.Errorf("too many levels of symbolic links resolving %q", path)
 }
@@ -65,7 +96,7 @@ func writeOutputFileAtomically(path string, compress bool, write func(io.Writer)
 	}
 	path = resolvedPath
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	tmp, err := os.CreateTemp(dirPathNoClean(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
