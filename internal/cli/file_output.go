@@ -27,20 +27,35 @@ func gzipOutputPath(path string) string {
 }
 
 func resolveOutputSymlinks(path string) (string, error) {
-	current := path
+	current := filepath.Clean(path)
 	for range 255 {
-		target, err := os.Readlink(current)
+		info, err := os.Lstat(current)
 		if err != nil {
-			parent, parentErr := filepath.EvalSymlinks(filepath.Dir(current))
-			if parentErr == nil {
-				return filepath.Join(parent, filepath.Base(current)), nil
+			if os.IsNotExist(err) {
+				return current, nil
+			}
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			if info.IsDir() {
+				return "", fmt.Errorf("output path %q is a directory", path)
 			}
 			return current, nil
 		}
+
+		target, err := os.Readlink(current)
+		if err != nil {
+			return "", err
+		}
 		if !filepath.IsAbs(target) {
+			for _, part := range strings.Split(filepath.ToSlash(target), "/") {
+				if part == ".." {
+					return "", fmt.Errorf("output symlink %q contains an unsafe parent traversal", current)
+				}
+			}
 			target = filepath.Join(filepath.Dir(current), target)
 		}
-		current = target
+		current = filepath.Clean(target)
 	}
 	return "", fmt.Errorf("too many levels of symbolic links resolving %q", path)
 }

@@ -103,6 +103,24 @@ func TestWriteOutputFileAtomicallyFollowsSymlink(t *testing.T) {
 	}
 }
 
+func TestWriteOutputFileAtomicallyRejectsUnsafeSymlinksAndDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires additional privileges on Windows")
+	}
+	dir := t.TempDir()
+	unsafe := filepath.Join(dir, "unsafe.csv")
+	if err := os.Symlink("../outside.csv", unsafe); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOutputFileAtomically(unsafe, false, func(w io.Writer) error { return nil }); err == nil {
+		t.Fatal("unsafe symlink was accepted")
+	}
+
+	if err := writeOutputFileAtomically(dir, false, func(w io.Writer) error { return nil }); err == nil {
+		t.Fatal("directory output path was accepted")
+	}
+}
+
 func TestWriteOutputFileAtomicallyWriteFailureCleansUp(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "broken.csv")
