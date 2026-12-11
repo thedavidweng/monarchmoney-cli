@@ -98,12 +98,18 @@ var accountsBalanceAtCmd = &cobra.Command{
 
 var accountsHistoryCmd = &cobra.Command{
 	Use:   "history <account-id>",
-	Short: "Get balance history for an account",
+	Short: "Get daily balance history for an account",
+	Long:  "Get signed daily balances for one account. Use --from and --to to limit the dates inclusively.",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		runWarn(cmd.Context(), "accounts.history", "failed to get history",
-			[]string{"uses aggregateSnapshots for account history; per-account snapshots are not currently available"},
+		run(cmd.Context(), "accounts.history", "failed to get history",
 			func(ctx context.Context, svc *monarch.Service) ([]monarch.HistoryRecord, error) {
+				if err := validateOptionalDate("from", historyFrom); err != nil {
+					return nil, err
+				}
+				if err := validateOptionalDate("to", historyTo); err != nil {
+					return nil, err
+				}
 				return svc.GetAccountHistory(ctx, args[0], historyFrom, historyTo)
 			},
 			func(history []monarch.HistoryRecord) {

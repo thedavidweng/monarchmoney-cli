@@ -22,13 +22,18 @@
 - `data`: The command-specific results (object or array).
 - `meta`: Diagnostic information about the request.
 - `meta.request_id`: A UUID generated per invocation, identical across every envelope emitted by a single command run.
-- `meta.warnings` (optional): Non-fatal notices about deprecated fields or migration advice. Emitted by commands that interact with legacy API fields (e.g., `transactions list`, `accounts history`), and by `cache sync` when automatic ledger-backup regeneration fails (the sync itself still succeeds).
+- `meta.warnings` (optional): Non-fatal notices about deprecated fields or migration advice. Emitted by commands that interact with legacy API fields (e.g., `transactions list`), and by `cache sync` when automatic ledger-backup regeneration fails (the sync itself still succeeds).
 
 ## Command-Specific Data
+
+### `accounts history`
+
+`data` is an array of `{"date":"YYYY-MM-DD","amount":123.45}` records for the selected account. Amounts are signed daily balances. An empty array means the account has no snapshots in the requested date range.
 
 ### `accounts update`
 
 The result reports `hide_from_list`, `hide_transactions_from_reports`, `include_in_net_worth`, and `include_balance_in_net_worth` as booleans from the updated account. A dry run includes `hideFromList`, `hideTransactionsFromReports`, and `includeInNetWorth` in `data.planned_mutations[0].after` when the corresponding flags are set, including explicit `false` values.
+
 
 ### `hledger backup`
 

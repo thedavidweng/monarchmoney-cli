@@ -222,36 +222,39 @@ func (s *Service) ListHoldings(ctx context.Context) ([]SecurityHolding, error) {
 
 func (s *Service) GetAccountHistory(ctx context.Context, accountID, startDate, endDate string) ([]HistoryRecord, error) {
 	var resp struct {
-		AggregateSnapshots []struct {
-			Date    string  `json:"date"`
-			Balance float64 `json:"balance"`
-		} `json:"aggregateSnapshots"`
+		Account struct {
+			ID string `json:"id"`
+		} `json:"account"`
+		Snapshots []struct {
+			Date          string  `json:"date"`
+			SignedBalance float64 `json:"signedBalance"`
+		} `json:"snapshots"`
 	}
-
-	filters := map[string]any{}
-	if startDate != "" {
-		filters["startDate"] = startDate
-	}
-	if endDate != "" {
-		filters["endDate"] = endDate
-	}
-	variables := map[string]any{"filters": filters}
 
 	err := s.Client.Do(ctx, &graphql.Request{
 		OperationName: "GetAccountHistory",
 		Query:         GetAccountHistoryQuery,
-		Variables:     variables,
+		Variables:     map[string]any{"id": accountID},
 	}, &resp)
 	if err != nil {
+		if apiErr, ok := err.(*errors.Error); ok && apiErr.Code == errors.APIError && apiErr.Message == "Not found" {
+			return nil, errors.New(errors.ResourceNotFound, "account not found", errors.CatAPI, false, err)
+		}
 		return nil, err
 	}
+	if resp.Account.ID == "" {
+		return nil, errors.New(errors.ResourceNotFound, "account not found", errors.CatAPI, false, nil)
+	}
 
-	history := make([]HistoryRecord, len(resp.AggregateSnapshots))
-	for i, r := range resp.AggregateSnapshots {
-		history[i] = HistoryRecord{
-			Date:   r.Date,
-			Amount: r.Balance,
+	history := make([]HistoryRecord, 0, len(resp.Snapshots))
+	for _, snapshot := range resp.Snapshots {
+		if snapshot.Date < startDate || (endDate != "" && snapshot.Date > endDate) {
+			continue
 		}
+		history = append(history, HistoryRecord{
+			Date:   snapshot.Date,
+			Amount: snapshot.SignedBalance,
+		})
 	}
 
 	return history, nil

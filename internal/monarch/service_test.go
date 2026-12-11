@@ -443,7 +443,7 @@ func testServiceAccountsCoreHistoryPaths(t *testing.T) {
 	})
 
 	t.Run("account history", func(t *testing.T) {
-		runGraphQLCase(t, "GetAccountHistory", map[string]any{"filters": map[string]any{"startDate": "2026-05-01", "endDate": "2026-05-31"}}, `{"aggregateSnapshots":[{"date":"2026-05-01","balance":10}]}`, func(s *Service) error {
+		runGraphQLCase(t, "GetAccountHistory", map[string]any{"id": "acc-1"}, `{"account":{"id":"acc-1"},"snapshots":[{"date":"2026-05-01","signedBalance":10}]}`, func(s *Service) error {
 			got, err := s.GetAccountHistory(context.Background(), "acc-1", "2026-05-01", "2026-05-31")
 			mustNoErr(t, err)
 			mustLen(t, got, 1)
@@ -1509,7 +1509,7 @@ func TestServiceErrorBranches(t *testing.T) {
 		runGraphQLErrorCase(t, "Common_ForceRefreshAccountsMutation", map[string]any{"input": map[string]any{}}, func(s *Service) error { return s.RefreshAccounts(context.Background(), nil) })
 		runGraphQLErrorCase(t, "Common_DeleteAccount", map[string]any{"id": "acc-1"}, func(s *Service) error { return s.DeleteAccount(context.Background(), "acc-1") })
 		runGraphQLErrorCase(t, "Web_GetHoldings", nil, func(s *Service) error { _, err := s.GetAccountHoldings(context.Background(), "acc-1"); return err })
-		runGraphQLErrorCase(t, "GetAccountHistory", map[string]any{"filters": map[string]any{}}, func(s *Service) error {
+		runGraphQLErrorCase(t, "GetAccountHistory", map[string]any{"id": "acc-1"}, func(s *Service) error {
 			_, err := s.GetAccountHistory(context.Background(), "acc-1", "", "")
 			return err
 		})

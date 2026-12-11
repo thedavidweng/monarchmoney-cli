@@ -1,6 +1,9 @@
-query GetAccountHistory($filters: AggregateSnapshotFilters) {
-  aggregateSnapshots(filters: $filters) {
+query GetAccountHistory($id: UUID!) {
+  account(id: $id) {
+    id
+  }
+  snapshots: snapshotsForAccount(accountId: $id) {
     date
-    balance
+    signedBalance
   }
 }
