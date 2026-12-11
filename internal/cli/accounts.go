@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"encoding/csv"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -29,6 +31,7 @@ var (
 	hideAccountFromList      bool
 	hideAccountTransactions  bool
 	includeAccountInNetWorth bool
+	verifyAccount            bool
 )
 
 var accountsCmd = &cobra.Command{
@@ -272,10 +275,11 @@ var accountsUpdateCmd = &cobra.Command{
 var accountsDeleteCmd = &cobra.Command{
 	Use:   "delete <account-id>",
 	Short: "Delete an account (requires --confirm)",
+	Long:  "Delete an account. Use --dry-run --verify-account --json to look up the target without deleting it.",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		id := args[0]
-		runMutation(cmd, "accounts.delete", "failed to delete account", safety.TierDestructive, func() (mutation, *errors.Error) {
+		runAccountMutation(cmd, "accounts.delete", "failed to delete account", safety.TierDestructive, func() (mutation, *errors.Error) {
 			return mutation{
 				resourceID: id,
 				do: func(ctx context.Context, svc *monarch.Service) (any, error) {
@@ -314,28 +318,68 @@ var accountsCreateManualCmd = &cobra.Command{
 	},
 }
 
+type accountVerification struct {
+	Verified bool   `json:"account_verified"`
+	Name     string `json:"account_name,omitempty"`
+}
+
+func runAccountMutation(cmd *cobra.Command, command, failMsg string, tier safety.OperationTier, prepare func() (mutation, *errors.Error)) {
+	runMutation(cmd, command, failMsg, tier, func() (mutation, *errors.Error) {
+		if verifyAccount && !dryRun {
+			return mutation{}, errors.New(errors.InvalidArguments, "--verify-account requires --dry-run", errors.CatValidation, false, nil)
+		}
+		m, err := prepare()
+		if err != nil {
+			return mutation{}, err
+		}
+		m.planBefore = accountVerification{}
+		if verifyAccount {
+			id := m.resourceID
+			m.verifyPlan = func(ctx context.Context, svc *monarch.Service) (any, error) {
+				account, err := svc.GetAccount(ctx, id)
+				if err != nil {
+					return nil, err
+				}
+				if account.ID == "" || account.ID != id {
+					return nil, errors.New(errors.ResourceNotFound, "account not found", errors.CatAPI, false, nil)
+				}
+				return accountVerification{Verified: true, Name: account.DisplayName}, nil
+			}
+		}
+		return m, nil
+	})
+}
+
 var accountsUploadHistoryCmd = &cobra.Command{
 	Use:   "upload-history <account-id> <file>",
 	Short: "Upload balance history for an account (requires --confirm)",
+	Long:  "Upload a balance history CSV. Use --dry-run --verify-account --json to check the file and look up the target without uploading.",
 	Args:  cobra.ExactArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
-		id := args[0]
-		path := args[1]
-		runMutation(cmd, "accounts.upload-history", "failed to upload history", safety.TierMutation, func() (mutation, *errors.Error) {
+		id, path := args[0], args[1]
+		var file *os.File
+		defer func() {
+			if file != nil {
+				file.Close()
+			}
+		}()
+		runAccountMutation(cmd, "accounts.upload-history", "failed to upload history", safety.TierMutation, func() (mutation, *errors.Error) {
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				return mutation{}, errors.New(errors.InvalidArguments, "expected a readable balance history CSV file", errors.CatValidation, false, err)
+			}
+			file, err = os.Open(path)
+			if err != nil {
+				return mutation{}, errors.New(errors.InvalidArguments, "failed to open balance history CSV", errors.CatValidation, false, err)
+			}
+			if err := validateBalanceHistoryCSV(file); err != nil {
+				return mutation{}, err
+			}
 			return mutation{
 				resourceID: id,
 				planAfter:  map[string]string{"file": path},
 				do: func(ctx context.Context, svc *monarch.Service) (any, error) {
-					f, err := os.Open(path)
-					if err != nil {
-						return nil, errors.New(errors.InternalError, "failed to open file", errors.CatInternal, false, err)
-					}
-					defer func() {
-						if cerr := f.Close(); cerr != nil {
-							fmt.Fprintf(os.Stderr, "warning: failed to close file: %v\n", cerr)
-						}
-					}()
-					if err := svc.UploadAccountBalanceHistory(ctx, id, f); err != nil {
+					if err := svc.UploadAccountBalanceHistory(ctx, id, file); err != nil {
 						return nil, err
 					}
 					return map[string]string{"status": "uploaded"}, nil
@@ -344,6 +388,33 @@ var accountsUploadHistoryCmd = &cobra.Command{
 			}, nil
 		})
 	},
+}
+
+func validateBalanceHistoryCSV(file *os.File) *errors.Error {
+	reader := csv.NewReader(file)
+	reader.ReuseRecord = true
+	header, err := reader.Read()
+	if err != nil || len(header) < 2 {
+		return errors.New(errors.InvalidArguments, "expected a balance history CSV with at least two columns", errors.CatValidation, false, err)
+	}
+	hasRows := false
+	for {
+		_, err := reader.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return errors.New(errors.InvalidArguments, "invalid balance history CSV", errors.CatValidation, false, err)
+		}
+		hasRows = true
+	}
+	if !hasRows {
+		return errors.New(errors.InvalidArguments, "balance history CSV has no data rows", errors.CatValidation, false, nil)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return errors.New(errors.InternalError, "failed to rewind balance history CSV", errors.CatInternal, false, err)
+	}
+	return nil
 }
 
 var accountsShowCmd = &cobra.Command{
@@ -501,6 +572,8 @@ func init() {
 	accountsCmd.AddCommand(accountsRefreshCmd)
 	accountsCmd.AddCommand(accountsRefreshStatusCmd)
 	accountsCmd.AddCommand(accountsUpdateCmd)
+	accountsDeleteCmd.Flags().BoolVar(&verifyAccount, "verify-account", false, "verify the account with Monarch during dry run")
+	accountsUploadHistoryCmd.Flags().BoolVar(&verifyAccount, "verify-account", false, "verify the account with Monarch during dry run")
 	accountsCmd.AddCommand(accountsDeleteCmd)
 	accountsCmd.AddCommand(accountsCreateManualCmd)
 	accountsCmd.AddCommand(accountsUploadHistoryCmd)

@@ -142,8 +142,8 @@ All mutations are protected by the [Safety Model](./docs/safety.md).
 - `monarch accounts refresh [account-id...]`: Trigger a remote sync of all accounts (or specific ones).
 - `monarch accounts create-manual`: Create a manual account. Requires `--name` and `--subtype`; `--type` defaults to `cash`.
 - `monarch accounts update <id>`: Update the account name, balance, or visibility. Use `--hide-from-list`, `--hide-transactions-from-reports`, and `--include-in-net-worth=false` to retire an old account while keeping its history. Use explicit `=true` or `=false` to reverse a setting. Omitted flags leave their settings untouched. Monarch removes existing goal links from transactions when you hide them at the account level.
-- `monarch accounts delete <id>`: Delete an account.
-- `monarch accounts upload-history <id>`: Upload balance history for an account.
+- `monarch accounts delete <id>`: Delete an account. Preview with `--dry-run --verify-account --json` to confirm the account exists and see its display name.
+- `monarch accounts upload-history <id> <file>`: Upload balance history for an account. The CLI checks the CSV structure before upload and during dry run. Add `--verify-account` to a dry run to look up the account without uploading.
 - `monarch transactions attachments upload <id> <file>`: Upload a file as a transaction attachment.
 - `monarch receipts upload <file>`: Upload a receipt to the Monarch receipt inbox; Monarch's AI categorizes and matches it automatically.
 - `monarch receipts delete <id>`: Delete an unmatched receipt.
@@ -151,7 +151,7 @@ All mutations are protected by the [Safety Model](./docs/safety.md).
 - `monarch receipts unmatch <id>`: Remove the transaction match from a receipt.
 - `monarch receipts update <id>`: Correct extracted receipt details (merchant, date, subtotal, tax, tip, total).
 - `monarch receipts settings update`: Update receipt auto-categorize and notes preferences.
-- `monarch transactions create`: Manually add a transaction.
+- `monarch transactions create`: Manually add a transaction. The JSON dry run includes the target account ID and notes.
 - `monarch transactions update <id>`: Modify transaction fields (notes, category, amount, date, merchant, hide-from-reports, mark-reviewed).
 - `monarch transactions delete <id>`: Remove a transaction.
 - `monarch transactions split <id>`: Split a transaction into parts from a JSON file (`--file`, array of `{amount, category_id, merchant_name, notes}`).
@@ -224,7 +224,7 @@ All mutations are protected by the [Safety Model](./docs/safety.md).
 
 ## Safety & Audit
 
-- **Dry-run**: Every mutation supports `--dry-run` to preview changes.
+- **Dry-run**: Every mutation supports `--dry-run` to preview changes without writing to Monarch. Previews run offline by default. Account deletion and balance history upload accept `--verify-account` during a dry run to perform a read-only account lookup.
 - **Confirmation**: Remote writes require the `--confirm` flag. Mutation commands are marked `(requires --confirm)` in `--help`; required flags are prefixed `required:`.
 - **Read-only**: Use `MONARCH_READONLY=1` to block all mutations.
 - **Audit Logs**: Every executed mutation is logged to `~/.monarchmoney-cli/audit/`. Use `monarch audit cleanup --older-than N` to remove logs older than N days (default 30).

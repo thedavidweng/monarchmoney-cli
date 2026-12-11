@@ -80,7 +80,9 @@ func runRead[T any](ctx context.Context, command, failMsg string, warnings []str
 
 type mutation struct {
 	resourceID string
+	planBefore any
 	planAfter  any
+	verifyPlan func(context.Context, *monarch.Service) (any, error)
 	do         func(context.Context, *monarch.Service) (any, error)
 	human      func()
 }
@@ -101,8 +103,21 @@ func runMutation(cmd *cobra.Command, command, failMsg string, tier safety.Operat
 	}
 
 	if dryRun {
+		before := m.planBefore
+		if m.verifyPlan != nil {
+			deps, ok := newDeps(renderer, command, start)
+			if !ok {
+				return
+			}
+			var err error
+			before, err = m.verifyPlan(cmd.Context(), deps.Service)
+			if err != nil {
+				handleError(renderer, command, wrapError(err, "failed to verify mutation target"), start)
+				return
+			}
+		}
 		plan := safety.NewPlan()
-		plan.Add(command, m.resourceID, nil, m.planAfter)
+		plan.Add(command, m.resourceID, before, m.planAfter)
 		renderer.RenderSuccess(output.NewEnvelope(command, profile, output.SchemaVersion, requestID, plan, time.Since(start)))
 		return
 	}

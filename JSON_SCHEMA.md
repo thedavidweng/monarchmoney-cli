@@ -34,7 +34,6 @@
 
 The result reports `hide_from_list`, `hide_transactions_from_reports`, `include_in_net_worth`, and `include_balance_in_net_worth` as booleans from the updated account. A dry run includes `hideFromList`, `hideTransactionsFromReports`, and `includeInNetWorth` in `data.planned_mutations[0].after` when the corresponding flags are set, including explicit `false` values.
 
-
 ### `hledger backup`
 
 ```json
@@ -53,6 +52,14 @@ The result reports `hide_from_list`, `hide_transactions_from_reports`, `include_
 ### `cache sync`
 
 With no `backup_path` configured, `data` contains only `status`, `accounts`, `transactions`, and `holdings`. When `backup_path` is set and a successful sync regenerates the ledger backup, `data.backup` holds the journal path. If regeneration fails, `data.backup` is absent and `meta.warnings` explains the failure while the command still exits `0`.
+
+## Mutation Previews
+
+For `accounts delete` and `accounts upload-history`, a JSON dry run includes `before.account_verified` in the matching `data.planned_mutations` entry. This field is `false` for an offline preview. Add `--verify-account` to query Monarch. When the account exists, the preview reports `account_verified: true` and includes `before.account_name` when available. A missing account yields a `RESOURCE_NOT_FOUND` error when Monarch returns no account.
+
+`accounts upload-history` preserves `after.file` and returns `INVALID_ARGUMENTS` for an unreadable file, invalid CSV structure, or missing data rows. Monarch validates the balance data when the upload is executed.
+
+The `transactions create` JSON preview includes `after.accountId` and `after.notes` alongside the amount, merchant, date, and category ID. Transaction notes in the preview are not written to the audit log.
 
 ## Error Envelope
 
