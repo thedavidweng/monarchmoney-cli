@@ -246,6 +246,7 @@ var transactionsDeleteCmd = &cobra.Command{
 var transactionsCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a transaction (requires --confirm)",
+	Long:  "Create a manual transaction. Use --dry-run --json to preview the account ID, notes, and other requested fields.",
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "transactions.create", "failed to create transaction", safety.TierMutation, func() (mutation, *errors.Error) {
 			if txDate == "" {
@@ -253,7 +254,12 @@ var transactionsCreateCmd = &cobra.Command{
 			}
 			var tx *monarch.Transaction
 			return mutation{
-				planAfter: map[string]any{"amount": txAmount, "merchant": txMerchant, "date": txDate, "categoryId": txCategoryID},
+				planAfter: map[string]any{
+					"accountId": txAccountID,
+					"amount":    txAmount, "merchant": txMerchant,
+					"date": txDate, "categoryId": txCategoryID,
+					"notes": txNotes,
+				},
 				do: func(ctx context.Context, svc *monarch.Service) (any, error) {
 					created, err := svc.CreateTransaction(ctx, txAmount, txMerchant, txDate, txCategoryID, txAccountID, txNotes)
 					if err != nil {

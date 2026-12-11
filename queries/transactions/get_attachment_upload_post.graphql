@@ -1,0 +1,12 @@
+mutation Common_GetTransactionAttachmentUploadPresignedPost($input: GetTransactionAttachmentUploadPresignedPostInput!) {
+  getTransactionAttachmentUploadPresignedPost(input: $input) {
+    presignedPost {
+      url
+      fields
+      storageProviderId
+    }
+    errors {
+      message
+    }
+  }
+}

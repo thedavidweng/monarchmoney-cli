@@ -264,7 +264,7 @@ func testServiceAccountsCoreMutationPaths(t *testing.T) {
 		balance := 11.25
 		wantInput := map[string]any{"input": map[string]any{"id": "acc-1", "name": name, "displayBalance": balance}}
 		runGraphQLCase(t, "Common_UpdateAccount", wantInput, `{"updateAccount":{"account":{"id":"acc-1","displayName":"New name","displayBalance":11.25},"errors":null}}`, func(s *Service) error {
-			got, err := s.UpdateAccount(context.Background(), "acc-1", &name, &balance)
+			got, err := s.UpdateAccount(context.Background(), "acc-1", UpdateAccountOptions{Name: &name, Balance: &balance})
 			mustNoErr(t, err)
 			mustNotNil(t, got)
 			eq(t, "New name", got.DisplayName)
@@ -282,7 +282,7 @@ func testServiceAccountsCoreMutationPaths(t *testing.T) {
 				return client.respond(result, `{"updateAccount":{"account":null,"errors":{"message":"account not found"}}}`)
 			},
 		}
-		_, err := NewService(client).UpdateAccount(context.Background(), "acc-1", nil, nil)
+		_, err := NewService(client).UpdateAccount(context.Background(), "acc-1", UpdateAccountOptions{})
 		if err == nil || !strings.Contains(err.Error(), "account not found") {
 			t.Fatalf("UpdateAccount() error = %v, want 'account not found'", err)
 		}
@@ -297,7 +297,7 @@ func testServiceAccountsCoreMutationPaths(t *testing.T) {
 				return client.respond(result, `{"updateAccount":{"account":null,"errors":[{"message":"account not found"}]}}`)
 			},
 		}
-		_, err := NewService(client).UpdateAccount(context.Background(), "acc-1", nil, nil)
+		_, err := NewService(client).UpdateAccount(context.Background(), "acc-1", UpdateAccountOptions{})
 		if err == nil || !strings.Contains(err.Error(), "account not found") {
 			t.Fatalf("UpdateAccount() error = %v, want 'account not found'", err)
 		}
@@ -443,7 +443,7 @@ func testServiceAccountsCoreHistoryPaths(t *testing.T) {
 	})
 
 	t.Run("account history", func(t *testing.T) {
-		runGraphQLCase(t, "GetAccountHistory", map[string]any{"filters": map[string]any{"startDate": "2026-05-01", "endDate": "2026-05-31"}}, `{"aggregateSnapshots":[{"date":"2026-05-01","balance":10}]}`, func(s *Service) error {
+		runGraphQLCase(t, "GetAccountHistory", map[string]any{"id": "acc-1"}, `{"account":{"id":"acc-1"},"snapshots":[{"date":"2026-05-01","signedBalance":10}]}`, func(s *Service) error {
 			got, err := s.GetAccountHistory(context.Background(), "acc-1", "2026-05-01", "2026-05-31")
 			mustNoErr(t, err)
 			mustLen(t, got, 1)
@@ -1502,11 +1502,14 @@ func TestServiceErrorBranches(t *testing.T) {
 			_, err := s.CreateManualAccount(context.Background(), "Savings", "bank", "checking", 10)
 			return err
 		})
-		runGraphQLErrorCase(t, "Common_UpdateAccount", map[string]any{"input": map[string]any{"id": "acc-1"}}, func(s *Service) error { _, err := s.UpdateAccount(context.Background(), "acc-1", nil, nil); return err })
+		runGraphQLErrorCase(t, "Common_UpdateAccount", map[string]any{"input": map[string]any{"id": "acc-1"}}, func(s *Service) error {
+			_, err := s.UpdateAccount(context.Background(), "acc-1", UpdateAccountOptions{})
+			return err
+		})
 		runGraphQLErrorCase(t, "Common_ForceRefreshAccountsMutation", map[string]any{"input": map[string]any{}}, func(s *Service) error { return s.RefreshAccounts(context.Background(), nil) })
 		runGraphQLErrorCase(t, "Common_DeleteAccount", map[string]any{"id": "acc-1"}, func(s *Service) error { return s.DeleteAccount(context.Background(), "acc-1") })
 		runGraphQLErrorCase(t, "Web_GetHoldings", nil, func(s *Service) error { _, err := s.GetAccountHoldings(context.Background(), "acc-1"); return err })
-		runGraphQLErrorCase(t, "GetAccountHistory", map[string]any{"filters": map[string]any{}}, func(s *Service) error {
+		runGraphQLErrorCase(t, "GetAccountHistory", map[string]any{"id": "acc-1"}, func(s *Service) error {
 			_, err := s.GetAccountHistory(context.Background(), "acc-1", "", "")
 			return err
 		})
@@ -1847,6 +1850,14 @@ func testServiceHTTPUploadBalanceHistoryPaths(t *testing.T) {
 func testServiceHTTPAttachmentAvailabilityPaths(t *testing.T) {
 	t.Helper()
 
+	const signedPost = `{"getTransactionAttachmentUploadPresignedPost":{"presignedPost":{"url":"https://attachments.example.invalid/","fields":"{\"key\":\"test-key\",\"policy\":\"test-policy\"}","storageProviderId":"asset-1"}}}`
+	newUploadFile := func(t *testing.T) string {
+		t.Helper()
+		tmp := filepath.Join(t.TempDir(), "receipt.pdf")
+		mustNoErr(t, os.WriteFile(tmp, []byte("pdf"), 0o600))
+		return tmp
+	}
+
 	t.Run("list transaction attachments", func(t *testing.T) {
 		got, err := NewService(&mockClient{token: "tok"}).ListTransactionAttachments(context.Background(), "tx-1")
 		mustNoErr(t, err)
@@ -1855,37 +1866,57 @@ func testServiceHTTPAttachmentAvailabilityPaths(t *testing.T) {
 
 	t.Run("upload attachment", func(t *testing.T) {
 		origTransport := http.DefaultTransport
-		defer func() { http.DefaultTransport = origTransport }()
+		t.Cleanup(func() { http.DefaultTransport = origTransport })
+		uploaded := false
+		const pdf = "%PDF-1.7\nfixture"
 		http.DefaultTransport = testutil.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			mustEq(t, "POST", req.Method)
-			mustEq(t, "https://api.cloudinary.com/v1_1/monarch-money/image/upload/", req.URL.String())
-			body, err := io.ReadAll(req.Body)
+			mustEq(t, "https://attachments.example.invalid/", req.URL.String())
+			mustEq(t, "", req.Header.Get("Authorization"))
+			reader, err := req.MultipartReader()
 			mustNoErr(t, err)
-			hasSubstr(t, string(body), `filename="receipt.pdf"`)
-			hasSubstr(t, string(body), `name="api_key"`)
-			hasSubstr(t, string(body), "key-1")
-			hasSubstr(t, string(body), `name="upload_preset"`)
-			return testutil.JSONResponse(`{"public_id":"pub-1","format":"pdf","bytes":3}`), nil
+			for _, field := range []struct{ name, value string }{{"key", "test-key"}, {"policy", "test-policy"}} {
+				part, err := reader.NextPart()
+				mustNoErr(t, err)
+				mustEq(t, field.name, part.FormName())
+				body, err := io.ReadAll(part)
+				mustNoErr(t, err)
+				mustEq(t, field.value, string(body))
+			}
+			file, err := reader.NextPart()
+			mustNoErr(t, err)
+			mustEq(t, "file", file.FormName())
+			mustEq(t, "invoice.receipt.pdf", file.FileName())
+			mustEq(t, "application/pdf", file.Header.Get("Content-Type"))
+			body, err := io.ReadAll(file)
+			mustNoErr(t, err)
+			mustEq(t, pdf, string(body))
+			_, err = reader.NextPart()
+			mustEq(t, io.EOF, err)
+			uploaded = true
+			return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
 		})
 
-		var client *mockClient
-		client = &mockClient{
-			token: "tok",
+		client := &mockClient{
+			token: "test-token",
 			handler: func(req *graphql.Request, result any) error {
 				switch req.OperationName {
-				case "Common_GetTransactionAttachmentUploadInfo":
-					assertReq(t, req, "Common_GetTransactionAttachmentUploadInfo")
-					expectVars(t, req.Variables, map[string]any{"transactionId": "tx-1"})
-					return client.respond(result, `{"getTransactionAttachmentUploadInfo":{"info":{"requestParams":{"timestamp":1700000000,"folder":"monarch","signature":"sig-1","api_key":"key-1","upload_preset":"preset-1"}}}}`)
-				case "Common_AddTransactionAttachment":
+				case "Common_GetTransactionAttachmentUploadPresignedPost":
+					expectVars(t, req.Variables, map[string]any{"input": map[string]any{"transactionId": "tx-1", "extension": "pdf"}})
+					return clientRespond(result, signedPost)
+				case "Common_CreateTransactionAttachment":
+					if !uploaded {
+						t.Fatal("registered attachment before upload")
+					}
 					expectVars(t, req.Variables, map[string]any{"input": map[string]any{
-						"extension":     "pdf",
-						"transactionId": "tx-1",
-						"filename":      "receipt.pdf",
-						"publicId":      "pub-1",
-						"sizeBytes":     3,
+						"extension":         "pdf",
+						"transactionId":     "tx-1",
+						"filename":          "invoice.receipt",
+						"storageProvider":   "s3",
+						"storageProviderId": "asset-1",
+						"sizeBytes":         len(pdf),
 					}})
-					return client.respond(result, `{"addTransactionAttachment":{"errors":null}}`)
+					return clientRespond(result, `{"createTransactionAttachment":{"attachment":{"id":"attachment-1"}}}`)
 				default:
 					t.Fatalf("unexpected operation %s", req.OperationName)
 					return nil
@@ -1893,80 +1924,59 @@ func testServiceHTTPAttachmentAvailabilityPaths(t *testing.T) {
 			},
 		}
 
-		tmp := filepath.Join(t.TempDir(), "receipt.pdf")
-		mustNoErr(t, os.WriteFile(tmp, []byte("pdf"), 0o600))
+		tmp := filepath.Join(t.TempDir(), "invoice.receipt.pdf")
+		mustNoErr(t, os.WriteFile(tmp, []byte(pdf), 0o600))
 		mustNoErr(t, NewService(client).UploadAttachment(context.Background(), "tx-1", tmp))
 	})
 
-	t.Run("upload attachment upload info error", func(t *testing.T) {
-		client := &mockClient{token: "tok", handler: func(*graphql.Request, any) error { return errors.New("boom") }}
-		tmp := filepath.Join(t.TempDir(), "receipt.pdf")
-		mustNoErr(t, os.WriteFile(tmp, []byte("pdf"), 0o600))
-		hasErr(t, NewService(client).UploadAttachment(context.Background(), "tx-1", tmp))
+	t.Run("upload attachment signing failure reports stage", func(t *testing.T) {
+		client := &mockClient{handler: func(*graphql.Request, any) error { return errors.New("boom") }}
+		err := NewService(client).UploadAttachment(context.Background(), "tx-1", newUploadFile(t))
+		errContains(t, err, "failed to sign attachment upload")
 	})
 
-	t.Run("upload attachment cloudinary non-200", func(t *testing.T) {
+	t.Run("upload attachment storage failure skips registration", func(t *testing.T) {
 		origTransport := http.DefaultTransport
-		defer func() { http.DefaultTransport = origTransport }()
+		t.Cleanup(func() { http.DefaultTransport = origTransport })
 		http.DefaultTransport = testutil.RoundTripFunc(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader(""))}, nil
+			return &http.Response{StatusCode: http.StatusForbidden, Body: http.NoBody}, nil
 		})
-
-		var client *mockClient
-		client = &mockClient{
-			token: "tok",
-			handler: func(req *graphql.Request, result any) error {
-				return client.respond(result, `{"getTransactionAttachmentUploadInfo":{"info":{"requestParams":{"timestamp":1700000000,"folder":"monarch","signature":"sig-1","api_key":"key-1","upload_preset":"preset-1"}}}}`)
-			},
-		}
-		tmp := filepath.Join(t.TempDir(), "receipt.pdf")
-		mustNoErr(t, os.WriteFile(tmp, []byte("pdf"), 0o600))
-		hasErr(t, NewService(client).UploadAttachment(context.Background(), "tx-1", tmp))
+		client := &mockClient{handler: func(req *graphql.Request, result any) error {
+			assertReq(t, req, "Common_GetTransactionAttachmentUploadPresignedPost")
+			return clientRespond(result, signedPost)
+		}}
+		err := NewService(client).UploadAttachment(context.Background(), "tx-1", newUploadFile(t))
+		errContains(t, err, "attachment storage returned HTTP 403")
 	})
 
-	t.Run("upload attachment missing public id", func(t *testing.T) {
-		origTransport := http.DefaultTransport
-		defer func() { http.DefaultTransport = origTransport }()
-		http.DefaultTransport = testutil.RoundTripFunc(func(*http.Request) (*http.Response, error) {
-			return testutil.JSONResponse(`{"bytes":3}`), nil
-		})
-
-		var client *mockClient
-		client = &mockClient{
-			token: "tok",
-			handler: func(req *graphql.Request, result any) error {
-				return client.respond(result, `{"getTransactionAttachmentUploadInfo":{"info":{"requestParams":{"timestamp":1700000000,"folder":"monarch","signature":"sig-1","api_key":"key-1","upload_preset":"preset-1"}}}}`)
-			},
-		}
-		tmp := filepath.Join(t.TempDir(), "receipt.pdf")
-		mustNoErr(t, os.WriteFile(tmp, []byte("pdf"), 0o600))
-		err := NewService(client).UploadAttachment(context.Background(), "tx-1", tmp)
-		errContains(t, err, "public_id")
+	t.Run("upload attachment signing response must include upload information", func(t *testing.T) {
+		client := &mockClient{handler: func(req *graphql.Request, result any) error {
+			assertReq(t, req, "Common_GetTransactionAttachmentUploadPresignedPost")
+			return clientRespond(result, `{"getTransactionAttachmentUploadPresignedPost":{"presignedPost":null}}`)
+		}}
+		err := NewService(client).UploadAttachment(context.Background(), "tx-1", newUploadFile(t))
+		errContains(t, err, "attachment signing response missing upload information")
 	})
 
-	t.Run("upload attachment add errors", func(t *testing.T) {
+	t.Run("upload attachment registration error reports stage", func(t *testing.T) {
 		origTransport := http.DefaultTransport
-		defer func() { http.DefaultTransport = origTransport }()
+		t.Cleanup(func() { http.DefaultTransport = origTransport })
 		http.DefaultTransport = testutil.RoundTripFunc(func(*http.Request) (*http.Response, error) {
-			return testutil.JSONResponse(`{"public_id":"pub-1","format":"pdf","bytes":3}`), nil
+			return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
 		})
-
-		var client *mockClient
-		client = &mockClient{
-			token: "tok",
-			handler: func(req *graphql.Request, result any) error {
-				switch req.OperationName {
-				case "Common_GetTransactionAttachmentUploadInfo":
-					return client.respond(result, `{"getTransactionAttachmentUploadInfo":{"info":{"requestParams":{"timestamp":1700000000,"folder":"monarch","signature":"sig-1","api_key":"key-1","upload_preset":"preset-1"}}}}`)
-				default:
-					return client.respond(result, `{"addTransactionAttachment":{"errors":{"message":"denied"}}}`)
-				}
-			},
-		}
-		tmp := filepath.Join(t.TempDir(), "receipt.pdf")
-		mustNoErr(t, os.WriteFile(tmp, []byte("pdf"), 0o600))
-		err := NewService(client).UploadAttachment(context.Background(), "tx-1", tmp)
-		errContains(t, err, "denied")
+		client := &mockClient{handler: func(req *graphql.Request, result any) error {
+			switch req.OperationName {
+			case "Common_GetTransactionAttachmentUploadPresignedPost":
+				return clientRespond(result, signedPost)
+			case "Common_CreateTransactionAttachment":
+				return clientRespond(result, `{"createTransactionAttachment":{"errors":[{"message":"denied"}]}}`)
+			default:
+				t.Fatalf("unexpected operation %s", req.OperationName)
+				return nil
+			}
+		}}
+		err := NewService(client).UploadAttachment(context.Background(), "tx-1", newUploadFile(t))
+		errContains(t, err, "failed to register attachment: denied")
 	})
 
 	t.Run("upload attachment file read error", func(t *testing.T) {

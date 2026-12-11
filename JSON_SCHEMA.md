@@ -22,9 +22,17 @@
 - `data`: The command-specific results (object or array).
 - `meta`: Diagnostic information about the request.
 - `meta.request_id`: A UUID generated per invocation, identical across every envelope emitted by a single command run.
-- `meta.warnings` (optional): Non-fatal notices about deprecated fields or migration advice. Emitted by commands that interact with legacy API fields (e.g., `transactions list`, `accounts history`), and by `cache sync` when automatic ledger-backup regeneration fails (the sync itself still succeeds).
+- `meta.warnings` (optional): Non-fatal notices about deprecated fields or migration advice. Emitted by commands that interact with legacy API fields (e.g., `transactions list`), and by `cache sync` when automatic ledger-backup regeneration fails (the sync itself still succeeds).
 
 ## Command-Specific Data
+
+### `accounts history`
+
+`data` is an array of `{"date":"YYYY-MM-DD","amount":123.45}` records for the selected account. Amounts are signed daily balances. An empty array means the account has no snapshots in the requested date range.
+
+### `accounts update`
+
+The result reports `hide_from_list`, `hide_transactions_from_reports`, `include_in_net_worth`, and `include_balance_in_net_worth` as booleans from the updated account. A dry run includes `hideFromList`, `hideTransactionsFromReports`, and `includeInNetWorth` in `data.planned_mutations[0].after` when the corresponding flags are set, including explicit `false` values.
 
 ### `hledger backup`
 
@@ -44,6 +52,14 @@
 ### `cache sync`
 
 With no `backup_path` configured, `data` contains only `status`, `accounts`, `transactions`, and `holdings`. When `backup_path` is set and a successful sync regenerates the ledger backup, `data.backup` holds the journal path. If regeneration fails, `data.backup` is absent and `meta.warnings` explains the failure while the command still exits `0`.
+
+## Mutation Previews
+
+For `accounts delete` and `accounts upload-history`, a JSON dry run includes `before.account_verified` in the matching `data.planned_mutations` entry. This field is `false` for an offline preview. Add `--verify-account` to query Monarch. When the account exists, the preview reports `account_verified: true` and includes `before.account_name` when available. A missing account yields a `RESOURCE_NOT_FOUND` error when Monarch returns no account.
+
+`accounts upload-history` preserves `after.file` and returns `INVALID_ARGUMENTS` for an unreadable file, invalid CSV structure, or missing data rows. Monarch validates the balance data when the upload is executed.
+
+The `transactions create` JSON preview includes `after.accountId` and `after.notes` alongside the amount, merchant, date, and category ID. Transaction notes in the preview are not written to the audit log.
 
 ## Error Envelope
 
@@ -71,6 +87,8 @@ With no `backup_path` configured, `data` contains only `status`, `accounts`, `tr
 - `error.category`: High-level error grouping (`auth`, `network`, `api`, `validation`, `safety`, `internal`).
 - `error.retryable`: Boolean indicating if the operation can be safely retried.
 - `error.retry_after_ms`: Present on `RATE_LIMITED` and retryable 5xx errors when the server supplies a `Retry-After` header. Milliseconds to wait before retrying.
+
+For `transactions attachments upload`, file-read errors report `failed to read attachment file`, and local validation errors describe the invalid input before signing begins. Remote errors identify the failed step (signing, file upload, or attachment registration).
 
 ## Exit Codes
 
