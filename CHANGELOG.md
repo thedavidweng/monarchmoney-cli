@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.13.1](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.13.0...v0.13.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* repair account migration and attachment uploads ([#127](https://github.com/thedavidweng/monarchmoney-cli/issues/127)) ([f551c3c](https://github.com/thedavidweng/monarchmoney-cli/commit/f551c3c4728535cfac16d126adb341ab2577c06d))
+
+
+### Performance
+
+* **cache:** batch sqlite writes and scope relations ([#123](https://github.com/thedavidweng/monarchmoney-cli/issues/123)) ([fd4a43a](https://github.com/thedavidweng/monarchmoney-cli/commit/fd4a43a7d1cc1419d73a7cd62be2f8afb41385fb))
+* **hledger:** prepare journals once ([#124](https://github.com/thedavidweng/monarchmoney-cli/issues/124)) ([2ebf152](https://github.com/thedavidweng/monarchmoney-cli/commit/2ebf1529f4f71f0689033cb77212a1d543a50eb9))
+* parallelize transaction pagination, sync, and analyze queries ([#122](https://github.com/thedavidweng/monarchmoney-cli/issues/122)) ([d2fb915](https://github.com/thedavidweng/monarchmoney-cli/commit/d2fb915a4c0a2f654b2daa4bddfe98ee1d54c772))
+
+
+### Refactoring
+
+* split transaction CLI commands ([#125](https://github.com/thedavidweng/monarchmoney-cli/issues/125)) ([4169cfd](https://github.com/thedavidweng/monarchmoney-cli/commit/4169cfd56efaae0476c6d4e39fdb7bf05d3efa4c))
+
 ## [0.13.0](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.12.4...v0.13.0) (2026-12-06)
 
 
