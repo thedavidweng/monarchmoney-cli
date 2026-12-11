@@ -88,7 +88,7 @@ The `transactions create` JSON preview includes `after.accountId` and `after.not
 - `error.retryable`: Boolean indicating if the operation can be safely retried.
 - `error.retry_after_ms`: Present on `RATE_LIMITED` and retryable 5xx errors when the server supplies a `Retry-After` header. Milliseconds to wait before retrying.
 
-For `transactions attachments upload`, `error.message` identifies the failed step (signing, file upload, or attachment registration).
+For `transactions attachments upload`, file-read errors report `failed to read attachment file`, and local validation errors describe the invalid input before signing begins. Remote errors identify the failed step (signing, file upload, or attachment registration).
 
 ## Exit Codes
 

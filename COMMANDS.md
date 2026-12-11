@@ -224,7 +224,7 @@ All mutations are protected by the [Safety Model](./docs/safety.md).
 
 ## Safety & Audit
 
-- **Dry-run**: Every mutation supports `--dry-run` to preview changes without writing to Monarch. Previews run offline by default. Account deletion and balance history upload accept `--verify-account` during a dry run to perform a read-only account lookup.
+- **Dry-run**: Every mutation supports `--dry-run` to preview changes without writing to Monarch. Account deletion and balance history upload previews run offline unless you pass `--verify-account` to perform a read-only account lookup. `transactions tags add` reads the existing tags from Monarch to build its preview.
 - **Confirmation**: Remote writes require the `--confirm` flag. Mutation commands are marked `(requires --confirm)` in `--help`; required flags are prefixed `required:`.
 - **Read-only**: Use `MONARCH_READONLY=1` to block all mutations.
 - **Audit Logs**: Every executed mutation is logged to `~/.monarchmoney-cli/audit/`. Use `monarch audit cleanup --older-than N` to remove logs older than N days (default 30).

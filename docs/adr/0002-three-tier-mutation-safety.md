@@ -24,7 +24,7 @@ Operation tiers:
 Safety layers, applied in order to any non-read tier:
 
 1. Read-only mode (`--read-only` or `MONARCH_READONLY`) blocks the operation with `READ_ONLY_VIOLATION`.
-2. `--dry-run` returns a mutation plan without remote writes. Its default is offline. `accounts delete` and `accounts upload-history` support an explicit `--verify-account` option for a read-only lookup during a dry run.
+2. `--dry-run` returns a mutation plan without remote writes. `accounts delete` and `accounts upload-history` preview offline unless you pass `--verify-account` to look up the target. Other commands can read remote state to build a plan.
 3. Absent `--confirm`, the operation fails with `CONFIRMATION_REQUIRED`.
 
 Every mutation attempted with `--confirm` is written to a local audit log (`~/.monarchmoney-cli/audit/YYYY-MM-DD.jsonl`) recording command, resource, dry-run/confirm flags, profile, result, and error code — never credentials or financial detail.
