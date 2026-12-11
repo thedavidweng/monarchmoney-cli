@@ -31,3 +31,7 @@ Separately, all offline tests exercise the CLI against mocks or local HTTP doubl
 ## Update (2026-10-27)
 
 The orphan-query source-grep test was removed on 2026-10-27; unused query files are reviewed during maintenance.
+
+## Update (2026-12-11)
+
+The Monarch web app now requests a presigned POST with `Common_GetTransactionAttachmentUploadPresignedPost`, uploads the signed form and file to household storage, and registers the resulting storage ID with `Common_CreateTransactionAttachment`. The old Cloudinary signing mutation no longer worked. Attachment uploads use the new flow and report which step failed.

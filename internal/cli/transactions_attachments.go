@@ -141,6 +141,7 @@ var transactionsAttachmentsDownloadCmd = &cobra.Command{
 var transactionsAttachmentsUploadCmd = &cobra.Command{
 	Use:   "upload <transaction-id> <file>",
 	Short: "Upload an attachment for a transaction (requires --confirm)",
+	Long:  "Upload an image or PDF to a transaction using a signed upload from Monarch.",
 	Args:  cobra.ExactArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		txID, path := args[0], args[1]

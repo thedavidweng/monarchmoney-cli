@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,14 +24,16 @@ import (
 )
 
 var (
-	GetAttachmentUploadInfoMutation  = queries.Get("transactions/get_attachment_upload_info.graphql")
-	AddTransactionAttachmentMutation = queries.Get("transactions/add_attachment.graphql")
-	GetAttachmentDetailsQuery        = queries.Get("transactions/attachment_show.graphql")
-	DeleteAttachmentMutation         = queries.Get("transactions/attachment_delete.graphql")
-	newAttachmentRequest             = http.NewRequestWithContext
-	attachmentUploadURL              = "https://api.cloudinary.com/v1_1/monarch-money/image/upload/"
-	attachmentUploadClient           = &http.Client{Timeout: 60 * time.Second}
-	attachmentDownloadClient         = &http.Client{Timeout: 30 * time.Second}
+	GetAttachmentUploadPostMutation = queries.Get("transactions/get_attachment_upload_post.graphql")
+	CreateAttachmentMutation        = queries.Get("transactions/create_attachment.graphql")
+	GetAttachmentDetailsQuery       = queries.Get("transactions/attachment_show.graphql")
+	DeleteAttachmentMutation        = queries.Get("transactions/attachment_delete.graphql")
+	newAttachmentRequest            = http.NewRequestWithContext
+	attachmentUploadClient          = &http.Client{
+		Timeout:       60 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	attachmentDownloadClient = &http.Client{Timeout: 30 * time.Second}
 )
 
 type Attachment struct {
@@ -74,8 +79,8 @@ func (s *Service) ListTransactionAttachments(ctx context.Context, txID string) (
 	return attachments, nil
 }
 
-func (s *Service) DownloadAttachment(ctx context.Context, url string, w io.Writer) error {
-	req, err := newAttachmentRequest(ctx, "GET", url, nil)
+func (s *Service) DownloadAttachment(ctx context.Context, assetURL string, w io.Writer) error {
+	req, err := newAttachmentRequest(ctx, "GET", assetURL, nil)
 	if err != nil {
 		return errors.New(errors.InternalError, "failed to create download request", errors.CatInternal, false, err)
 	}
@@ -142,12 +147,10 @@ func (s *Service) DeleteTransactionAttachment(ctx context.Context, attachmentID 
 	return nil
 }
 
-type attachmentUploadParams struct {
-	Timestamp    json.RawMessage `json:"timestamp"`
-	Folder       string          `json:"folder"`
-	Signature    string          `json:"signature"`
-	APIKey       string          `json:"api_key"`
-	UploadPreset string          `json:"upload_preset"`
+type attachmentUploadPost struct {
+	URL               string `json:"url"`
+	Fields            string `json:"fields"`
+	StorageProviderID string `json:"storageProviderId"`
 }
 
 func (s *Service) UploadAttachment(ctx context.Context, txID, path string) error {
@@ -155,125 +158,159 @@ func (s *Service) UploadAttachment(ctx context.Context, txID, path string) error
 	if err != nil {
 		return errors.New(errors.InternalError, "failed to read attachment file", errors.CatInternal, false, err)
 	}
-	filename := filepath.Base(path)
+	basename := filepath.Base(path)
+	suffix := filepath.Ext(basename)
+	filename := strings.TrimSuffix(basename, suffix)
+	extension := strings.ToLower(strings.TrimPrefix(suffix, "."))
+	if extension == "" {
+		extension = attachmentExtension(content)
+	}
+	if filename == "" || extension == "" {
+		return errors.New(errors.InvalidArguments, "attachment needs a filename and a supported file extension", errors.CatValidation, false, nil)
+	}
 
-	var infoResp struct {
-		GetTransactionAttachmentUploadInfo struct {
-			Info struct {
-				RequestParams attachmentUploadParams `json:"requestParams"`
-			} `json:"info"`
-		} `json:"getTransactionAttachmentUploadInfo"`
+	var signed struct {
+		GetTransactionAttachmentUploadPresignedPost struct {
+			Post   *attachmentUploadPost `json:"presignedPost"`
+			Errors json.RawMessage       `json:"errors"`
+		} `json:"getTransactionAttachmentUploadPresignedPost"`
 	}
 	err = s.Client.DoMutation(ctx, &graphql.Request{
-		OperationName: "Common_GetTransactionAttachmentUploadInfo",
-		Query:         GetAttachmentUploadInfoMutation,
-		Variables:     map[string]any{"transactionId": txID},
-	}, &infoResp)
-	if err != nil {
-		return err
-	}
-
-	result, err := s.postAttachmentToCloudinary(ctx, filename, content, &infoResp.GetTransactionAttachmentUploadInfo.Info.RequestParams)
-	if err != nil {
-		return err
-	}
-
-	var addResp struct {
-		AddTransactionAttachment struct {
-			Errors *struct {
-				Message string `json:"message"`
-			} `json:"errors"`
-		} `json:"addTransactionAttachment"`
-	}
-	err = s.Client.DoMutation(ctx, &graphql.Request{
-		OperationName: "Common_AddTransactionAttachment",
-		Query:         AddTransactionAttachmentMutation,
+		OperationName: "Common_GetTransactionAttachmentUploadPresignedPost",
+		Query:         GetAttachmentUploadPostMutation,
 		Variables: map[string]any{"input": map[string]any{
-			"extension":     result.Format,
 			"transactionId": txID,
-			"filename":      filename,
-			"publicId":      result.PublicID,
-			"sizeBytes":     result.Bytes,
+			"extension":     extension,
 		}},
-	}, &addResp)
+	}, &signed)
 	if err != nil {
+		return attachmentStageError("failed to sign attachment upload", err)
+	}
+	signing := signed.GetTransactionAttachmentUploadPresignedPost
+	if message := payloadErrorMessage(signing.Errors); message != "" {
+		return errors.New(errors.APIError, "failed to sign attachment upload: "+message, errors.CatAPI, false, nil)
+	}
+	if signing.Post == nil || signing.Post.StorageProviderID == "" {
+		return errors.New(errors.APISchemaChanged, "attachment signing response missing upload information", errors.CatAPI, false, nil)
+	}
+
+	if err := postAttachment(ctx, signing.Post, filename+"."+extension, content); err != nil {
 		return err
 	}
-	if addResp.AddTransactionAttachment.Errors != nil && addResp.AddTransactionAttachment.Errors.Message != "" {
-		return errors.New(errors.APIError, addResp.AddTransactionAttachment.Errors.Message, errors.CatAPI, false, nil)
+
+	var created struct {
+		CreateTransactionAttachment struct {
+			Attachment struct {
+				ID string `json:"id"`
+			} `json:"attachment"`
+			Errors json.RawMessage `json:"errors"`
+		} `json:"createTransactionAttachment"`
+	}
+	err = s.Client.DoMutation(ctx, &graphql.Request{
+		OperationName: "Common_CreateTransactionAttachment",
+		Query:         CreateAttachmentMutation,
+		Variables: map[string]any{"input": map[string]any{
+			"extension":         extension,
+			"transactionId":     txID,
+			"filename":          filename,
+			"storageProvider":   "s3",
+			"storageProviderId": signing.Post.StorageProviderID,
+			"sizeBytes":         len(content),
+		}},
+	}, &created)
+	if err != nil {
+		return attachmentStageError("failed to register attachment", err)
+	}
+	registration := created.CreateTransactionAttachment
+	if message := payloadErrorMessage(registration.Errors); message != "" {
+		return errors.New(errors.APIError, "failed to register attachment: "+message, errors.CatAPI, false, nil)
+	}
+	if registration.Attachment.ID == "" {
+		return errors.New(errors.APISchemaChanged, "attachment registration response missing attachment ID", errors.CatAPI, false, nil)
 	}
 	return nil
 }
 
-type cloudinaryUploadResult struct {
-	PublicID string `json:"public_id"`
-	Format   string `json:"format"`
-	Bytes    int    `json:"bytes"`
+func attachmentExtension(content []byte) string {
+	switch http.DetectContentType(content) {
+	case "application/pdf":
+		return "pdf"
+	case "image/jpeg":
+		return "jpg"
+	case "image/png":
+		return "png"
+	case "image/webp":
+		return "webp"
+	case "image/bmp":
+		return "bmp"
+	}
+	return ""
 }
 
-func (s *Service) postAttachmentToCloudinary(ctx context.Context, filename string, content []byte, params *attachmentUploadParams) (*cloudinaryUploadResult, error) {
-	body := &bytes.Buffer{}
-	writer := multipart.NewWriter(body)
-	if err := writeCloudinaryForm(writer, filename, content, params); err != nil {
-		return nil, err
+func attachmentStageError(stage string, err error) error {
+	if e, ok := err.(*errors.Error); ok {
+		detail := *e
+		detail.Message = stage + ": " + e.Message
+		return &detail
+	}
+	return errors.New(errors.APIError, stage, errors.CatAPI, false, err)
+}
+
+func postAttachment(ctx context.Context, post *attachmentUploadPost, filename string, content []byte) error {
+	destination, err := url.Parse(post.URL)
+	if err != nil || destination.Scheme != "https" || destination.Hostname() == "" || destination.User != nil {
+		return errors.New(errors.APISchemaChanged, "attachment signing response has an invalid HTTPS upload URL", errors.CatAPI, false, nil)
+	}
+	var fields map[string]string
+	if err := json.Unmarshal([]byte(post.Fields), &fields); err != nil || len(fields) == 0 {
+		return errors.New(errors.APISchemaChanged, "attachment signing response has invalid upload form fields", errors.CatAPI, false, nil)
 	}
 
-	req, err := newAttachmentRequest(ctx, "POST", attachmentUploadURL, body)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writeAttachmentForm(writer, fields, filename, content); err != nil {
+		return errors.New(errors.InternalError, "failed to build attachment upload form", errors.CatInternal, false, err)
+	}
+	req, err := newAttachmentRequest(ctx, http.MethodPost, destination.String(), &body)
 	if err != nil {
-		return nil, errors.New(errors.InternalError, "failed to create upload request", errors.CatInternal, false, err)
+		return errors.New(errors.InternalError, "failed to create attachment upload request", errors.CatInternal, false, err)
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	req.Header.Set("User-Agent", graphql.UserAgent())
 
 	resp, err := attachmentUploadClient.Do(req)
 	if err != nil {
-		return nil, errors.New(errors.NetworkUnreachable, "failed to reach attachment upload endpoint", errors.CatNetwork, true, err)
+		return errors.New(errors.NetworkUnreachable, "failed to reach attachment storage", errors.CatNetwork, true, nil)
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != 200 {
-		return nil, errors.New(errors.APIError, fmt.Sprintf("attachment upload failed with status %d", resp.StatusCode), errors.CatAPI, false, nil)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return errors.New(errors.APIError, fmt.Sprintf("attachment storage returned HTTP %d", resp.StatusCode), errors.CatAPI, false, nil)
 	}
+	return nil
+}
 
-	var result cloudinaryUploadResult
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.PublicID == "" {
-		return nil, errors.New(errors.APISchemaChanged, "attachment upload response missing public_id", errors.CatAPI, false, err)
+func writeAttachmentForm(writer *multipart.Writer, fields map[string]string, filename string, content []byte) error {
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		if err := writer.WriteField(key, fields[key]); err != nil {
+			return err
+		}
 	}
-	return &result, nil
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", multipart.FileContentDisposition("file", filename))
+	contentType := mime.TypeByExtension(filepath.Ext(filename))
+	if contentType == "" {
+		contentType = http.DetectContentType(content)
+	}
+	header.Set("Content-Type", contentType)
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		return err
+	}
+	if _, err := part.Write(content); err != nil {
+		return err
+	}
+	return writer.Close()
 }
 
 func escapeFormQuotes(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)
-}
-
-func writeCloudinaryForm(writer *multipart.Writer, filename string, content []byte, params *attachmentUploadParams) error {
-	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename=%q`, escapeFormQuotes(filename)))
-	if contentType := mime.TypeByExtension(filepath.Ext(filename)); contentType != "" {
-		header.Set("Content-Type", contentType)
-	} else {
-		header.Set("Content-Type", "application/octet-stream")
-	}
-	part, err := writer.CreatePart(header)
-	if err != nil {
-		return errors.New(errors.InternalError, "failed to create upload form file", errors.CatInternal, false, err)
-	}
-	if _, err := part.Write(content); err != nil {
-		return errors.New(errors.InternalError, "failed to write upload file content", errors.CatInternal, false, err)
-	}
-
-	fields := map[string]string{
-		"timestamp":     string(params.Timestamp),
-		"folder":        params.Folder,
-		"signature":     params.Signature,
-		"api_key":       params.APIKey,
-		"upload_preset": params.UploadPreset,
-	}
-	keys := []string{"timestamp", "folder", "signature", "api_key", "upload_preset"}
-	for _, key := range keys {
-		if err := writer.WriteField(key, fields[key]); err != nil {
-			return errors.New(errors.InternalError, "failed to write upload form field", errors.CatInternal, false, err)
-		}
-	}
-	return writer.Close()
 }

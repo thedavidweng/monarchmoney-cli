@@ -1,0 +1,10 @@
+mutation Common_CreateTransactionAttachment($input: CreateTransactionAttachmentInput!) {
+  createTransactionAttachment(input: $input) {
+    attachment {
+      id
+    }
+    errors {
+      message
+    }
+  }
+}

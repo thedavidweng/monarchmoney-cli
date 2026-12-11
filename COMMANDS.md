@@ -144,7 +144,7 @@ All mutations are protected by the [Safety Model](./docs/safety.md).
 - `monarch accounts update <id>`: Update the account name, balance, or visibility. Use `--hide-from-list`, `--hide-transactions-from-reports`, and `--include-in-net-worth=false` to retire an old account while keeping its history. Use explicit `=true` or `=false` to reverse a setting. Omitted flags leave their settings untouched. Monarch removes existing goal links from transactions when you hide them at the account level.
 - `monarch accounts delete <id>`: Delete an account. Preview with `--dry-run --verify-account --json` to confirm the account exists and see its display name.
 - `monarch accounts upload-history <id> <file>`: Upload balance history for an account. The CLI checks the CSV structure before upload and during dry run. Add `--verify-account` to a dry run to look up the account without uploading.
-- `monarch transactions attachments upload <id> <file>`: Upload a file as a transaction attachment.
+- `monarch transactions attachments upload <id> <file>`: Upload an image or PDF as a transaction attachment.
 - `monarch receipts upload <file>`: Upload a receipt to the Monarch receipt inbox; Monarch's AI categorizes and matches it automatically.
 - `monarch receipts delete <id>`: Delete an unmatched receipt.
 - `monarch receipts match <id> --transaction <tx-id>`: Manually match a receipt to a transaction.
