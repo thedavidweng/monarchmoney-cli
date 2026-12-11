@@ -66,7 +66,6 @@ func TestAccountMigrationPreviews(t *testing.T) {
 		{name: "offline upload", args: []string{"upload-history", "acc-1", csv}},
 		{name: "verified upload", args: []string{"upload-history", "acc-1", csv, "--verify-account"}, verified: true},
 		{name: "upload to missing account", args: []string{"upload-history", "missing", csv, "--verify-account"}, errorCode: "RESOURCE_NOT_FOUND"},
-		{name: "confirmed upload with malformed CSV", args: []string{"upload-history", "acc-1", badCSV, "--dry-run=false", "--confirm"}, errorCode: "INVALID_ARGUMENTS"},
 		{name: "verification without dry run", args: []string{"delete", "acc-1", "--verify-account", "--dry-run=false", "--confirm"}, errorCode: "INVALID_ARGUMENTS"},
 		{name: "read-only verified preview", args: []string{"delete", "acc-1", "--verify-account", "--read-only"}, errorCode: "READ_ONLY_VIOLATION"},
 	} {
@@ -110,6 +109,38 @@ func TestAccountMigrationPreviews(t *testing.T) {
 	defer mu.Unlock()
 	if want := []string{"acc-1", "missing", "acc-1", "missing"}; !slices.Equal(requests, want) {
 		t.Fatalf("account lookups = %v, want %v", requests, want)
+	}
+}
+
+func TestConfirmedInvalidBalanceUploadIsAudited(t *testing.T) {
+	home := authenticatedHome(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("invalid balance upload made a remote request")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	stdout, code := runWithHome(t, buildBinary(t), home, []string{"MONARCH_API_ENDPOINT=" + server.URL}, "accounts", "upload-history", "acc-1", filepath.Join(home, "missing.csv"), "--confirm", "--json")
+	if code != 2 {
+		t.Fatalf("expected invalid arguments, got exit %d: %s", code, stdout)
+	}
+	logs, err := filepath.Glob(filepath.Join(home, "*monarchmoney-cli", "audit", "*.jsonl"))
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("expected one audit log, got %v: %v", logs, err)
+	}
+	body, err := os.ReadFile(logs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		Command    string `json:"command"`
+		ResourceID string `json:"resource_id"`
+		Confirmed  bool   `json:"confirmed"`
+		Result     string `json:"result"`
+		ErrorCode  string `json:"error_code"`
+	}
+	if err := json.Unmarshal(body, &record); err != nil || record.Command != "accounts.upload-history" || record.ResourceID != "acc-1" || !record.Confirmed || record.Result != "failure" || record.ErrorCode != "INVALID_ARGUMENTS" {
+		t.Fatalf("unexpected audit record: %s (%v)", body, err)
 	}
 }
 

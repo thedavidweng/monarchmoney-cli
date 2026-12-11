@@ -35,3 +35,7 @@ Every mutation attempted with `--confirm` is written to a local audit log (`~/.m
 - Every mutation requires an explicit, per-invocation `--confirm`; there is no persistent "yes to all" mode.
 - `--dry-run` gives a preview path that shares the tier classification, so a plan and its execution cannot diverge in which guard applies.
 - The audit log grows over time; `audit` and `cache` commands exist to prune local state.
+
+## Account migration previews
+
+Account deletion and history upload previews include a verification result so scripts can distinguish a local plan from a verified target. History upload validates CSV structure both during preview and in the confirmed execution path. An invalid or unreadable file reports `INVALID_ARGUMENTS`. A confirmed attempt with a valid session records the failure in the audit log. Transaction creation shows the account ID and notes in the preview so the user can verify the destination and content, while audit entries contain only operation metadata.

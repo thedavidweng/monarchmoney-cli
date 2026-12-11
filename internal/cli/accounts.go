@@ -357,28 +357,23 @@ var accountsUploadHistoryCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		id, path := args[0], args[1]
-		var file *os.File
-		defer func() {
-			if file != nil {
-				file.Close()
-			}
-		}()
 		runAccountMutation(cmd, "accounts.upload-history", "failed to upload history", safety.TierMutation, func() (mutation, *errors.Error) {
-			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() {
-				return mutation{}, errors.New(errors.InvalidArguments, "expected a readable balance history CSV file", errors.CatValidation, false, err)
-			}
-			file, err = os.Open(path)
-			if err != nil {
-				return mutation{}, errors.New(errors.InvalidArguments, "failed to open balance history CSV", errors.CatValidation, false, err)
-			}
-			if err := validateBalanceHistoryCSV(file); err != nil {
-				return mutation{}, err
+			if dryRun {
+				file, err := openBalanceHistoryCSV(path)
+				if err != nil {
+					return mutation{}, err
+				}
+				file.Close()
 			}
 			return mutation{
 				resourceID: id,
 				planAfter:  map[string]string{"file": path},
 				do: func(ctx context.Context, svc *monarch.Service) (any, error) {
+					file, err := openBalanceHistoryCSV(path)
+					if err != nil {
+						return nil, err
+					}
+					defer file.Close()
 					if err := svc.UploadAccountBalanceHistory(ctx, id, file); err != nil {
 						return nil, err
 					}
@@ -388,6 +383,22 @@ var accountsUploadHistoryCmd = &cobra.Command{
 			}, nil
 		})
 	},
+}
+
+func openBalanceHistoryCSV(path string) (*os.File, *errors.Error) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New(errors.InvalidArguments, "expected a readable balance history CSV file", errors.CatValidation, false, err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New(errors.InvalidArguments, "failed to open balance history CSV", errors.CatValidation, false, err)
+	}
+	if err := validateBalanceHistoryCSV(file); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
 }
 
 func validateBalanceHistoryCSV(file *os.File) *errors.Error {

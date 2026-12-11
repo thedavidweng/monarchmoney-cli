@@ -35,3 +35,9 @@ The CLI's `Web_GoalsV2` query only fetched `id` and `name`, making the goals com
 - The `SetBudget` response no longer includes `CategoryName` (the `updateOrCreateBudgetItem` response only returns `budgetItem.id` and `budgetItem.budgetAmount`). The CLI's human output now shows the category ID instead.
 - The `Goal` struct expanded from 2 fields (`ID`, `Name`) to 16 fields, enriching the goals list output.
 - New CLI commands: `goals budgets`, `categories update`, `categories rollover`, `categories groups update`.
+
+## Account history and visibility
+
+Account history reads signed daily snapshots for the selected account. The CLI keeps the existing date and amount fields, filters the requested dates inclusively, and reports `RESOURCE_NOT_FOUND` for a missing account. Household aggregate history is available through `accounts aggregate-snapshots`.
+
+Account visibility updates use optional booleans so callers can set or clear each option without affecting omitted settings. JSON previews report explicitly set flags, and the update response reports the visibility values returned by Monarch.
