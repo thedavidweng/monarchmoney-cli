@@ -4,6 +4,10 @@ mutation Common_UpdateAccount($input: UpdateAccountMutationInput!) {
       id
       displayName
       displayBalance
+      hideFromList
+      hideTransactionsFromReports
+      includeInNetWorth
+      includeBalanceInNetWorth
     }
     errors {
       message

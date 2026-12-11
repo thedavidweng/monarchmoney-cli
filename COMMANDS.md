@@ -141,7 +141,7 @@ All mutations are protected by the [Safety Model](./docs/safety.md).
 - `monarch auth logout`: Remove the local session token.
 - `monarch accounts refresh [account-id...]`: Trigger a remote sync of all accounts (or specific ones).
 - `monarch accounts create-manual`: Create a manual account. Requires `--name` and `--subtype`; `--type` defaults to `cash`.
-- `monarch accounts update <id>`: Update account name or balance.
+- `monarch accounts update <id>`: Update the account name, balance, or visibility. Use `--hide-from-list`, `--hide-transactions-from-reports`, and `--include-in-net-worth=false` to retire an old account while keeping its history. Use explicit `=true` or `=false` to reverse a setting. Omitted flags leave their settings untouched. Monarch removes existing goal links from transactions when you hide them at the account level.
 - `monarch accounts delete <id>`: Delete an account.
 - `monarch accounts upload-history <id>`: Upload balance history for an account.
 - `monarch transactions attachments upload <id> <file>`: Upload a file as a transaction attachment.

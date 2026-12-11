@@ -718,24 +718,45 @@ func (s *Service) RefreshAccounts(ctx context.Context, accountIDs []string) erro
 	return nil
 }
 
-func (s *Service) UpdateAccount(ctx context.Context, id string, name *string, balance *float64) (*Account, error) {
+type UpdateAccountOptions struct {
+	Name                        *string
+	Balance                     *float64
+	HideFromList                *bool
+	HideTransactionsFromReports *bool
+	IncludeInNetWorth           *bool
+}
+
+func (s *Service) UpdateAccount(ctx context.Context, id string, opts UpdateAccountOptions) (*Account, error) {
 	var resp struct {
 		UpdateAccount struct {
 			Account struct {
-				ID             string  `json:"id"`
-				DisplayName    string  `json:"displayName"`
-				DisplayBalance float64 `json:"displayBalance"`
+				ID                          string  `json:"id"`
+				DisplayName                 string  `json:"displayName"`
+				DisplayBalance              float64 `json:"displayBalance"`
+				HideFromList                bool    `json:"hideFromList"`
+				HideTransactionsFromReports bool    `json:"hideTransactionsFromReports"`
+				IncludeInNetWorth           bool    `json:"includeInNetWorth"`
+				IncludeBalanceInNetWorth    bool    `json:"includeBalanceInNetWorth"`
 			} `json:"account"`
 			Errors json.RawMessage `json:"errors"`
 		} `json:"updateAccount"`
 	}
 
 	input := map[string]any{"id": id}
-	if name != nil {
-		input["name"] = *name
+	if opts.Name != nil {
+		input["name"] = *opts.Name
 	}
-	if balance != nil {
-		input["displayBalance"] = *balance
+	if opts.Balance != nil {
+		input["displayBalance"] = *opts.Balance
+	}
+	if opts.HideFromList != nil {
+		input["hideFromList"] = *opts.HideFromList
+	}
+	if opts.HideTransactionsFromReports != nil {
+		input["hideTransactionsFromReports"] = *opts.HideTransactionsFromReports
+	}
+	if opts.IncludeInNetWorth != nil {
+		input["includeInNetWorth"] = *opts.IncludeInNetWorth
 	}
 
 	err := s.Client.DoMutation(ctx, &graphql.Request{
@@ -751,10 +772,15 @@ func (s *Service) UpdateAccount(ctx context.Context, id string, name *string, ba
 		return nil, errors.New(errors.APIError, msg, errors.CatAPI, false, nil)
 	}
 
+	account := resp.UpdateAccount.Account
 	return &Account{
-		ID:             resp.UpdateAccount.Account.ID,
-		DisplayName:    resp.UpdateAccount.Account.DisplayName,
-		DisplayBalance: resp.UpdateAccount.Account.DisplayBalance,
+		ID:                          account.ID,
+		DisplayName:                 account.DisplayName,
+		DisplayBalance:              account.DisplayBalance,
+		HideFromList:                account.HideFromList,
+		HideTransactionsFromReports: account.HideTransactionsFromReports,
+		IncludeInNetWorth:           account.IncludeInNetWorth,
+		IncludeBalanceInNetWorth:    account.IncludeBalanceInNetWorth,
 	}, nil
 }
 

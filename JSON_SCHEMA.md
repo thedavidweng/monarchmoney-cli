@@ -26,6 +26,10 @@
 
 ## Command-Specific Data
 
+### `accounts update`
+
+The result reports `hide_from_list`, `hide_transactions_from_reports`, `include_in_net_worth`, and `include_balance_in_net_worth` as booleans from the updated account. A dry run includes `hideFromList`, `hideTransactionsFromReports`, and `includeInNetWorth` in `data.planned_mutations[0].after` when the corresponding flags are set, including explicit `false` values.
+
 ### `hledger backup`
 
 ```json

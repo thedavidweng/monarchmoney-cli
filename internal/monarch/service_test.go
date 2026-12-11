@@ -264,7 +264,7 @@ func testServiceAccountsCoreMutationPaths(t *testing.T) {
 		balance := 11.25
 		wantInput := map[string]any{"input": map[string]any{"id": "acc-1", "name": name, "displayBalance": balance}}
 		runGraphQLCase(t, "Common_UpdateAccount", wantInput, `{"updateAccount":{"account":{"id":"acc-1","displayName":"New name","displayBalance":11.25},"errors":null}}`, func(s *Service) error {
-			got, err := s.UpdateAccount(context.Background(), "acc-1", &name, &balance)
+			got, err := s.UpdateAccount(context.Background(), "acc-1", UpdateAccountOptions{Name: &name, Balance: &balance})
 			mustNoErr(t, err)
 			mustNotNil(t, got)
 			eq(t, "New name", got.DisplayName)
@@ -282,7 +282,7 @@ func testServiceAccountsCoreMutationPaths(t *testing.T) {
 				return client.respond(result, `{"updateAccount":{"account":null,"errors":{"message":"account not found"}}}`)
 			},
 		}
-		_, err := NewService(client).UpdateAccount(context.Background(), "acc-1", nil, nil)
+		_, err := NewService(client).UpdateAccount(context.Background(), "acc-1", UpdateAccountOptions{})
 		if err == nil || !strings.Contains(err.Error(), "account not found") {
 			t.Fatalf("UpdateAccount() error = %v, want 'account not found'", err)
 		}
@@ -297,7 +297,7 @@ func testServiceAccountsCoreMutationPaths(t *testing.T) {
 				return client.respond(result, `{"updateAccount":{"account":null,"errors":[{"message":"account not found"}]}}`)
 			},
 		}
-		_, err := NewService(client).UpdateAccount(context.Background(), "acc-1", nil, nil)
+		_, err := NewService(client).UpdateAccount(context.Background(), "acc-1", UpdateAccountOptions{})
 		if err == nil || !strings.Contains(err.Error(), "account not found") {
 			t.Fatalf("UpdateAccount() error = %v, want 'account not found'", err)
 		}
@@ -1502,7 +1502,10 @@ func TestServiceErrorBranches(t *testing.T) {
 			_, err := s.CreateManualAccount(context.Background(), "Savings", "bank", "checking", 10)
 			return err
 		})
-		runGraphQLErrorCase(t, "Common_UpdateAccount", map[string]any{"input": map[string]any{"id": "acc-1"}}, func(s *Service) error { _, err := s.UpdateAccount(context.Background(), "acc-1", nil, nil); return err })
+		runGraphQLErrorCase(t, "Common_UpdateAccount", map[string]any{"input": map[string]any{"id": "acc-1"}}, func(s *Service) error {
+			_, err := s.UpdateAccount(context.Background(), "acc-1", UpdateAccountOptions{})
+			return err
+		})
 		runGraphQLErrorCase(t, "Common_ForceRefreshAccountsMutation", map[string]any{"input": map[string]any{}}, func(s *Service) error { return s.RefreshAccounts(context.Background(), nil) })
 		runGraphQLErrorCase(t, "Common_DeleteAccount", map[string]any{"id": "acc-1"}, func(s *Service) error { return s.DeleteAccount(context.Background(), "acc-1") })
 		runGraphQLErrorCase(t, "Web_GetHoldings", nil, func(s *Service) error { _, err := s.GetAccountHoldings(context.Background(), "acc-1"); return err })

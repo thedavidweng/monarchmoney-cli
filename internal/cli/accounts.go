@@ -16,16 +16,19 @@ import (
 )
 
 var (
-	accountName    string
-	accountBalance float64
-	accountType    string
-	accountSubtype string
-	historyFrom    string
-	historyTo      string
-	refreshWait    bool
-	timeframe      string
-	balanceAtDate  string
-	accountIDs     []string
+	accountName              string
+	accountBalance           float64
+	accountType              string
+	accountSubtype           string
+	historyFrom              string
+	historyTo                string
+	refreshWait              bool
+	timeframe                string
+	balanceAtDate            string
+	accountIDs               []string
+	hideAccountFromList      bool
+	hideAccountTransactions  bool
+	includeAccountInNetWorth bool
 )
 
 var accountsCmd = &cobra.Command{
@@ -217,25 +220,37 @@ var accountsRefreshCmd = &cobra.Command{
 
 var accountsUpdateCmd = &cobra.Command{
 	Use:   "update <account-id>",
-	Short: "Update an account (requires --confirm)",
+	Short: "Update an account name, balance, or visibility (requires --confirm)",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		id := args[0]
 		runMutation(cmd, "accounts.update", "failed to update account", safety.TierMutation, func() (mutation, *errors.Error) {
-			var name *string
+			var opts monarch.UpdateAccountOptions
 			if cmd.Flags().Changed("name") {
-				name = &accountName
+				opts.Name = &accountName
 			}
-			var balance *float64
 			if cmd.Flags().Changed("balance") {
-				balance = &accountBalance
+				opts.Balance = &accountBalance
+			}
+			after := map[string]any{"name": opts.Name, "balance": opts.Balance}
+			if cmd.Flags().Changed("hide-from-list") {
+				opts.HideFromList = &hideAccountFromList
+				after["hideFromList"] = hideAccountFromList
+			}
+			if cmd.Flags().Changed("hide-transactions-from-reports") {
+				opts.HideTransactionsFromReports = &hideAccountTransactions
+				after["hideTransactionsFromReports"] = hideAccountTransactions
+			}
+			if cmd.Flags().Changed("include-in-net-worth") {
+				opts.IncludeInNetWorth = &includeAccountInNetWorth
+				after["includeInNetWorth"] = includeAccountInNetWorth
 			}
 			var acc *monarch.Account
 			return mutation{
 				resourceID: id,
-				planAfter:  map[string]any{"name": name, "balance": balance},
+				planAfter:  after,
 				do: func(ctx context.Context, svc *monarch.Service) (any, error) {
-					a, err := svc.UpdateAccount(ctx, id, name, balance)
+					a, err := svc.UpdateAccount(ctx, id, opts)
 					if err != nil {
 						return nil, err
 					}
@@ -449,6 +464,9 @@ func init() {
 
 	accountsUpdateCmd.Flags().StringVar(&accountName, "name", "", "new account name")
 	accountsUpdateCmd.Flags().Float64Var(&accountBalance, "balance", 0, "new account balance")
+	accountsUpdateCmd.Flags().BoolVar(&hideAccountFromList, "hide-from-list", false, "hide the account from the Accounts list")
+	accountsUpdateCmd.Flags().BoolVar(&hideAccountTransactions, "hide-transactions-from-reports", false, "hide the account's transactions from reports")
+	accountsUpdateCmd.Flags().BoolVar(&includeAccountInNetWorth, "include-in-net-worth", true, "include the account in net worth (use =false to exclude)")
 
 	accountsHistoryCmd.Flags().StringVar(&historyFrom, "from", "", "start date (YYYY-MM-DD)")
 	accountsHistoryCmd.Flags().StringVar(&historyTo, "to", "", "end date (YYYY-MM-DD)")
