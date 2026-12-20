@@ -1,6 +1,7 @@
 package analyze
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -55,6 +56,38 @@ func TestBuildAnomaliesSkipsZeroHistoryAverage(t *testing.T) {
 	}
 }
 
+func TestAggregateAnomalyDataTracksInterleavedMerchants(t *testing.T) {
+	currentStart, err := time.Parse("2006-01", "2026-05")
+	if err != nil {
+		t.Fatal(err)
+	}
+	totals, err := aggregateAnomalyData([]monarch.Transaction{
+		{ID: "a1", Date: "2026-05-01", Amount: -10, Category: "A", Merchant: "Shop"},
+		{ID: "b1", Date: "2026-05-02", Amount: -100, Category: "B", Merchant: "Shop"},
+		{ID: "a2", Date: "2026-05-03", Amount: -20, Category: "A", Merchant: "Shop"},
+		{ID: "b2", Date: "2026-05-04", Amount: -1, Category: "B", Merchant: "Cafe"},
+		{ID: "a3", Date: "2026-05-05", Amount: -5, Category: "A", Merchant: "Cafe"},
+	}, currentStart, "2026-05", 6)
+	if err != nil {
+		t.Fatalf("aggregateAnomalyData() error = %v", err)
+	}
+	if totals["A"].merchants["Shop"] != 30 || totals["A"].merchants["Cafe"] != 5 {
+		t.Fatalf("category A merchants = %#v", totals["A"].merchants)
+	}
+	if totals["B"].merchants["Shop"] != 100 || totals["B"].merchants["Cafe"] != 1 {
+		t.Fatalf("category B merchants = %#v", totals["B"].merchants)
+	}
+}
+
+func TestBuildAnomaliesRejectsInvalidISODates(t *testing.T) {
+	for _, date := range []string{"2026-5-01", "2026-13-01", "2026-02-29", "2026-04-31", "not-a-date"} {
+		_, err := BuildAnomalies([]monarch.Transaction{{Date: date, Amount: -10, Category: "Dining"}}, AnomalyOptions{Month: "2026-05"})
+		if err == nil {
+			t.Fatalf("BuildAnomalies() date %q error = nil, want failure", date)
+		}
+	}
+}
+
 func TestBuildMerchantComparisonHandlesPreviousZero(t *testing.T) {
 	got := BuildMerchantComparison(
 		[]monarch.CashflowRecord{{Name: "Amazon", Amount: 320}, {Name: "Cafe", Amount: 50}},
@@ -96,6 +129,16 @@ func TestBuildSubscriptionsDedupesAndComputesAnnualAmounts(t *testing.T) {
 	}
 }
 
+func TestBuildSubscriptionsPreservesEmptyJSONSlices(t *testing.T) {
+	got := BuildSubscriptions(nil)
+	if got.Subscriptions != nil {
+		t.Fatalf("Subscriptions = %#v, want nil", got.Subscriptions)
+	}
+	if got.PotentialOverlaps != nil {
+		t.Fatalf("PotentialOverlaps = %#v, want nil", got.PotentialOverlaps)
+	}
+}
+
 func TestBuildBurnRateUsesBudgetAndElapsedTime(t *testing.T) {
 	got, err := BuildBurnRate([]monarch.Budget{
 		{CategoryName: "Dining", Planned: 600, Actual: 552},
@@ -133,5 +176,53 @@ func TestDateWindows(t *testing.T) {
 	}
 	if current.StartDate != "2026-05-01" || current.EndDate != "2026-05-31" || previous.StartDate != "2026-04-01" || previous.EndDate != "2026-04-30" {
 		t.Fatalf("PreviousMonthComparisonWindow() = %#v %#v", current, previous)
+	}
+}
+
+func benchmarkTransactions(n int) []monarch.Transaction {
+	txs := make([]monarch.Transaction, 0, n)
+	for i := 0; i < n; i++ {
+		month := i%7 + 1
+		day := i%28 + 1
+		year := 2025
+		if i%3 != 0 {
+			year = 2024
+		}
+		txs = append(txs, monarch.Transaction{
+			ID:       "tx",
+			Date:     time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC).Format("2006-01-02"),
+			Amount:   -100 - float64(i%50),
+			Category: "Dining",
+			Merchant: "Restaurant",
+		})
+	}
+	return txs
+}
+
+func BenchmarkBuildAnomalies(b *testing.B) {
+	txs := benchmarkTransactions(4096)
+	opts := AnomalyOptions{Month: "2025-07", HistoryMonths: 6, MinRatio: 1.1, MinAmount: 1}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := BuildAnomalies(txs, opts); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkBuildSubscriptions(b *testing.B) {
+	merchants := []string{"Netflix", "Hulu", "Spotify", "iCloud", "Dropbox", "Amazon Prime", "Office Depot", "GitHub"}
+	items := make([]monarch.RecurringItem, 0, 2048)
+	for stream := 0; stream < 64; stream++ {
+		for instance := 0; instance < 32; instance++ {
+			items = append(items, monarch.RecurringItem{
+				Stream: monarch.RecurringStream{ID: fmt.Sprintf("stream-%d", stream), Frequency: "monthly", Amount: 10 + float64(stream%20), MerchantName: merchants[stream%len(merchants)]},
+				Date:   fmt.Sprintf("2026-%02d-01", instance%12+1), IsPast: instance%2 == 0, CategoryName: "Entertainment",
+			})
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = BuildSubscriptions(items)
 	}
 }

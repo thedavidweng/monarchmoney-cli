@@ -303,3 +303,22 @@ func TestDoRejectsRedirects(t *testing.T) {
 		t.Fatal("Do() error = nil, want failure for redirect response")
 	}
 }
+
+func BenchmarkClientDo(b *testing.B) {
+	transactions := strings.Repeat(`{"id":"tx","amount":-12.34,"merchant":{"name":"Shop"}},`, 4096)
+	body := `{"data":{"foo":"bar","transactions":[` + strings.TrimSuffix(transactions, ",") + `]}}`
+	client := NewClient("https://example.invalid/graphql", "abc123", time.Second)
+	client.HTTP = &http.Client{Transport: testutil.RoundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	req := &Request{OperationName: "Bench", Query: "query { foo }", Variables: map[string]any{"limit": 10}}
+	var result struct {
+		Foo string `json:"foo"`
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := client.Do(context.Background(), req, &result); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
