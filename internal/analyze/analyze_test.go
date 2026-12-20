@@ -56,6 +56,38 @@ func TestBuildAnomaliesSkipsZeroHistoryAverage(t *testing.T) {
 	}
 }
 
+func TestAggregateAnomalyDataTracksInterleavedMerchants(t *testing.T) {
+	currentStart, err := time.Parse("2006-01", "2026-05")
+	if err != nil {
+		t.Fatal(err)
+	}
+	totals, err := aggregateAnomalyData([]monarch.Transaction{
+		{ID: "a1", Date: "2026-05-01", Amount: -10, Category: "A", Merchant: "Shop"},
+		{ID: "b1", Date: "2026-05-02", Amount: -100, Category: "B", Merchant: "Shop"},
+		{ID: "a2", Date: "2026-05-03", Amount: -20, Category: "A", Merchant: "Shop"},
+		{ID: "b2", Date: "2026-05-04", Amount: -1, Category: "B", Merchant: "Cafe"},
+		{ID: "a3", Date: "2026-05-05", Amount: -5, Category: "A", Merchant: "Cafe"},
+	}, currentStart, "2026-05", 6)
+	if err != nil {
+		t.Fatalf("aggregateAnomalyData() error = %v", err)
+	}
+	if totals["A"].merchants["Shop"] != 30 || totals["A"].merchants["Cafe"] != 5 {
+		t.Fatalf("category A merchants = %#v", totals["A"].merchants)
+	}
+	if totals["B"].merchants["Shop"] != 100 || totals["B"].merchants["Cafe"] != 1 {
+		t.Fatalf("category B merchants = %#v", totals["B"].merchants)
+	}
+}
+
+func TestBuildAnomaliesRejectsInvalidISODates(t *testing.T) {
+	for _, date := range []string{"2026-5-01", "2026-13-01", "2026-02-29", "2026-04-31", "not-a-date"} {
+		_, err := BuildAnomalies([]monarch.Transaction{{Date: date, Amount: -10, Category: "Dining"}}, AnomalyOptions{Month: "2026-05"})
+		if err == nil {
+			t.Fatalf("BuildAnomalies() date %q error = nil, want failure", date)
+		}
+	}
+}
+
 func TestBuildMerchantComparisonHandlesPreviousZero(t *testing.T) {
 	got := BuildMerchantComparison(
 		[]monarch.CashflowRecord{{Name: "Amazon", Amount: 320}, {Name: "Cafe", Amount: 50}},
