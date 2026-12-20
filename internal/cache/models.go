@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS transaction_tags (
 	name           TEXT,
 	PRIMARY KEY (transaction_id, tag_id)
 );
+CREATE INDEX IF NOT EXISTS idx_transaction_tags_name_tx ON transaction_tags(name, transaction_id);
 CREATE TABLE IF NOT EXISTS transaction_splits (
 	id             TEXT PRIMARY KEY,
 	transaction_id TEXT,

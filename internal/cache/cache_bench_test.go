@@ -66,6 +66,27 @@ func BenchmarkSaveTransactions(b *testing.B) {
 	}
 }
 
+func BenchmarkTransactions(b *testing.B) {
+	dir := b.TempDir()
+	store, err := NewStore(filepath.Join(dir, "bench.sqlite"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer store.Close()
+
+	if err := store.SaveTransactions(benchmarkTransactions(1000)); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ResetTimer()
+	for b.Loop() {
+		_, err := store.Transactions()
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func benchmarkTransactions(count int) []Transaction {
 	txs := make([]Transaction, count)
 	for i := range txs {
