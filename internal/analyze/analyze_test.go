@@ -129,6 +129,16 @@ func TestBuildSubscriptionsDedupesAndComputesAnnualAmounts(t *testing.T) {
 	}
 }
 
+func TestBuildSubscriptionsPreservesEmptyJSONSlices(t *testing.T) {
+	got := BuildSubscriptions(nil)
+	if got.Subscriptions != nil {
+		t.Fatalf("Subscriptions = %#v, want nil", got.Subscriptions)
+	}
+	if got.PotentialOverlaps != nil {
+		t.Fatalf("PotentialOverlaps = %#v, want nil", got.PotentialOverlaps)
+	}
+}
+
 func TestBuildBurnRateUsesBudgetAndElapsedTime(t *testing.T) {
 	got, err := BuildBurnRate([]monarch.Budget{
 		{CategoryName: "Dining", Planned: 600, Actual: 552},

@@ -347,6 +347,9 @@ func BuildSubscriptions(items []monarch.RecurringItem) SubscriptionSummary {
 	})
 	out.TotalMonthly = round2(out.TotalMonthly)
 	out.TotalAnnual = round2(out.TotalAnnual)
+	if len(out.Subscriptions) == 0 {
+		out.Subscriptions = nil
+	}
 	out.PotentialOverlaps = buildPotentialOverlaps(out.Subscriptions)
 	return out
 }
@@ -497,6 +500,9 @@ func buildPotentialOverlaps(subs []Subscription) []PotentialOverlap {
 			sort.Strings(services)
 			overlaps = append(overlaps, PotentialOverlap{Group: group.name, Services: services, CombinedAnnual: round2(annual)})
 		}
+	}
+	if len(overlaps) == 0 {
+		return nil
 	}
 	sort.Slice(overlaps, func(i, j int) bool {
 		return overlaps[i].Group < overlaps[j].Group
