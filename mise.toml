@@ -3,7 +3,7 @@ go = "1.27.3"
 gofumpt = "0.12.0"
 golangci-lint = "2.15.0"
 hk = "2.11.0"
-"aqua:jdx/jactionlint" = "2.6.0"
+"github:jdx/arbitre" = "3.1.0"
 zizmor = "1.31.1"
 
 [hooks]
@@ -31,7 +31,7 @@ run = "golangci-lint run"
 
 [tasks.lint-workflows]
 run = """
-jactionlint --profile default .github/workflows/*.yml
+arbitre --profile default .github/workflows/*.yml
 zizmor --no-online-audits .github/workflows
 """
 
