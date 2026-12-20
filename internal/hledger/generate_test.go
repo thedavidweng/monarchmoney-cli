@@ -695,3 +695,18 @@ func BenchmarkWrite(b *testing.B) {
 		}
 	}
 }
+
+func TestQuantityAndPriceFormatting(t *testing.T) {
+	if got := quantity(10.5); got != "10.5" {
+		t.Fatalf("quantity(10.5) = %q", got)
+	}
+	if got := quantity(3); got != "3" {
+		t.Fatalf("quantity(3) = %q", got)
+	}
+	if got := price(285.7619); got != "285.7619" {
+		t.Fatalf("price(285.7619) = %q", got)
+	}
+	if got := price(12); got != "12" {
+		t.Fatalf("price(12) = %q", got)
+	}
+}
