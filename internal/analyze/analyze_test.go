@@ -185,7 +185,7 @@ func benchmarkTransactions(n int) []monarch.Transaction {
 		month := i%7 + 1
 		day := i%28 + 1
 		year := 2025
-		if i%3 == 0 {
+		if i%3 != 0 {
 			year = 2024
 		}
 		txs = append(txs, monarch.Transaction{
