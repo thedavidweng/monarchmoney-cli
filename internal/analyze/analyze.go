@@ -157,11 +157,11 @@ func aggregateAnomalyData(txs []monarch.Transaction, currentStart time.Time, cur
 			return nil, fmt.Errorf("invalid transaction date %q", tx.Date)
 		}
 		monthKey := tx.Date[:7]
-		amount := round2(math.Abs(tx.Amount))
 		isCurrent := monthKey == currentKey
 		if !isCurrent && (monthKey >= currentKey || monthKey < historyMonthKey) {
 			continue
 		}
+		amount := round2(math.Abs(tx.Amount))
 
 		category := lastCategory
 		if tx.Category != lastCategoryName {
