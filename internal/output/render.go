@@ -31,13 +31,13 @@ func NewRenderer(stdout, stderr io.Writer, jsonMode, pretty bool) *Renderer {
 
 func (r *Renderer) RenderSuccess(env *Envelope) {
 	if r.JSON {
-		fmt.Fprintln(r.Stdout, r.marshal(env))
+		r.encode(env)
 	}
 }
 
 func (r *Renderer) RenderError(env *ErrorEnvelope) {
 	if r.JSON {
-		fmt.Fprintln(r.Stdout, r.marshal(env))
+		r.encode(env)
 		return
 	}
 	fmt.Fprintf(r.Stderr, "Error: %s\n", env.Error.Message)
@@ -47,12 +47,10 @@ func (r *Renderer) PrintDiagnostic(msg string) {
 	fmt.Fprintln(r.Stderr, msg)
 }
 
-func (r *Renderer) marshal(v any) string {
-	var data []byte
+func (r *Renderer) encode(v any) {
+	encoder := json.NewEncoder(r.Stdout)
 	if r.Pretty {
-		data, _ = json.MarshalIndent(v, "", "  ")
-	} else {
-		data, _ = json.Marshal(v)
+		encoder.SetIndent("", "  ")
 	}
-	return string(data)
+	_ = encoder.Encode(v)
 }

@@ -1,6 +1,7 @@
 package analyze
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -50,6 +51,7 @@ type Subscription struct {
 	NextCharge    string  `json:"next_charge,omitempty"`
 	Category      string  `json:"category"`
 	IsApproximate bool    `json:"is_approximate"`
+	overlapBits   uint8
 }
 
 type PotentialOverlap struct {
@@ -108,12 +110,12 @@ func BuildAnomalies(txs []monarch.Transaction, opts AnomalyOptions) ([]Anomaly, 
 	opts = normalizeAnomalyOptions(opts)
 	currentKey := currentStart.Format("2006-01")
 
-	current, history, merchantTotals, err := aggregateAnomalyData(txs, currentStart, currentKey, opts.HistoryMonths)
+	totals, err := aggregateAnomalyData(txs, currentStart, currentKey, opts.HistoryMonths)
 	if err != nil {
 		return nil, err
 	}
 
-	return buildAnomalyList(current, history, merchantTotals, opts), nil
+	return buildAnomalyList(totals, opts), nil
 }
 
 func normalizeAnomalyOptions(opts AnomalyOptions) AnomalyOptions {
@@ -126,71 +128,120 @@ func normalizeAnomalyOptions(opts AnomalyOptions) AnomalyOptions {
 	return opts
 }
 
-func aggregateAnomalyData(txs []monarch.Transaction, currentStart time.Time, currentKey string, historyMonths int) (currentByCategory map[string]float64, historyByCategory, merchantTotals map[string]map[string]float64, err error) {
-	historyByCategory = make(map[string]map[string]float64)
-	currentByCategory = make(map[string]float64)
-	merchantTotals = make(map[string]map[string]float64)
-	historyStart := currentStart.AddDate(0, -historyMonths, 0)
+type anomalyCategoryTotals struct {
+	current   float64
+	history   []float64
+	merchants map[string]float64
+}
 
+func aggregateAnomalyData(txs []monarch.Transaction, currentStart time.Time, currentKey string, historyMonths int) (totals map[string]*anomalyCategoryTotals, err error) {
+	totals = make(map[string]*anomalyCategoryTotals)
+	historyStart := currentStart.AddDate(0, -historyMonths, 0)
+	historyStartKey := historyStart.Format("2006-01-02")
+	historyMonthKey := historyStartKey[:7]
+	historyYear, historyMonth := historyStart.Year(), int(historyStart.Month())
+
+	var lastCategoryName string
+	var lastCategory *anomalyCategoryTotals
+	var merchantCacheCategory *anomalyCategoryTotals
+	var merchantCacheName string
+	var merchantCacheTotal float64
 	for i := range txs {
 		tx := &txs[i]
 		if tx.Amount >= 0 || tx.Category == "" {
 			continue
 		}
 
-		day, perr := time.Parse("2006-01-02", tx.Date)
-		if perr != nil {
-			return nil, nil, nil, perr
+		year, month, ok := parseISODate(tx.Date)
+		if !ok {
+			return nil, fmt.Errorf("invalid transaction date %q", tx.Date)
 		}
-		monthKey := day.Format("2006-01")
+		monthKey := tx.Date[:7]
 		amount := round2(math.Abs(tx.Amount))
-
-		if monthKey == currentKey {
-			currentByCategory[tx.Category] += amount
-			addMerchantTotal(merchantTotals, tx.Category, tx.Merchant, amount)
+		isCurrent := monthKey == currentKey
+		if !isCurrent && (monthKey >= currentKey || monthKey < historyMonthKey) {
 			continue
 		}
-		if !day.Before(currentStart) || day.Before(historyStart) {
+
+		category := lastCategory
+		if tx.Category != lastCategoryName {
+			category = totals[tx.Category]
+			lastCategoryName = tx.Category
+			lastCategory = category
+		}
+		if category == nil {
+			category = &anomalyCategoryTotals{
+				history:   make([]float64, historyMonths),
+				merchants: make(map[string]float64),
+			}
+			totals[tx.Category] = category
+			lastCategory = category
+		}
+		if isCurrent {
+			category.current += amount
+			if merchantCacheCategory == category && merchantCacheName == tx.Merchant {
+				merchantCacheTotal += amount
+			} else {
+				if merchantCacheCategory != nil {
+					merchantCacheCategory.merchants[merchantCacheName] = merchantCacheTotal
+				}
+				merchantCacheCategory = category
+				merchantCacheName = tx.Merchant
+				merchantCacheTotal = category.merchants[tx.Merchant] + amount
+			}
 			continue
 		}
-		addHistoryTotal(historyByCategory, tx.Category, monthKey, amount)
+		category.history[(year-historyYear)*12+month-historyMonth] += amount
+	}
+	if merchantCacheCategory != nil {
+		merchantCacheCategory.merchants[merchantCacheName] = merchantCacheTotal
 	}
 
-	return currentByCategory, historyByCategory, merchantTotals, nil
+	return totals, nil
 }
 
-func addMerchantTotal(merchantTotals map[string]map[string]float64, category, merchant string, amount float64) {
-	if merchantTotals[category] == nil {
-		merchantTotals[category] = make(map[string]float64)
+func parseISODate(date string) (year, month int, ok bool) {
+	if len(date) != 10 || date[4] != '-' || date[7] != '-' {
+		return 0, 0, false
 	}
-	merchantTotals[category][merchant] += amount
-}
-
-func addHistoryTotal(history map[string]map[string]float64, category, monthKey string, amount float64) {
-	if history[category] == nil {
-		history[category] = make(map[string]float64)
+	y0, y1, y2, y3 := date[0]-'0', date[1]-'0', date[2]-'0', date[3]-'0'
+	m0, m1 := date[5]-'0', date[6]-'0'
+	d0, d1 := date[8]-'0', date[9]-'0'
+	if y0 > 9 || y1 > 9 || y2 > 9 || y3 > 9 || m0 > 9 || m1 > 9 || d0 > 9 || d1 > 9 {
+		return 0, 0, false
 	}
-	history[category][monthKey] += amount
+	year = int(y0)*1000 + int(y1)*100 + int(y2)*10 + int(y3)
+	month = int(m0)*10 + int(m1)
+	day := int(d0)*10 + int(d1)
+	if month < 1 || month > 12 || day < 1 {
+		return 0, 0, false
+	}
+	days := [...]int{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+	maxDay := days[month-1]
+	if month == 2 && year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+		maxDay = 29
+	}
+	return year, month, day <= maxDay
 }
 
-func buildAnomalyList(current map[string]float64, history, merchantTotals map[string]map[string]float64, opts AnomalyOptions) []Anomaly {
-	out := make([]Anomaly, 0)
-	for category, total := range current {
-		if total < opts.MinAmount {
+func buildAnomalyList(totals map[string]*anomalyCategoryTotals, opts AnomalyOptions) []Anomaly {
+	out := make([]Anomaly, 0, len(totals))
+	for category, total := range totals {
+		if total.current < opts.MinAmount {
 			continue
 		}
-		avg := averageHistory(history[category], opts.HistoryMonths)
+		avg := averageHistory(total.history, opts.HistoryMonths)
 		if avg == 0 {
 			continue
 		}
-		ratio := round2(total / avg)
+		ratio := round2(total.current / avg)
 		if ratio < opts.MinRatio {
 			continue
 		}
-		merchant, merchantAmount := largestMerchant(merchantTotals[category])
+		merchant, merchantAmount := largestMerchant(total.merchants)
 		out = append(out, Anomaly{
 			Category:        category,
-			CurrentMonth:    round2(total),
+			CurrentMonth:    round2(total.current),
 			AvgHistory:      round2(avg),
 			Ratio:           ratio,
 			Severity:        anomalySeverity(ratio),
@@ -244,13 +295,18 @@ func BuildMerchantComparison(current, previous []monarch.CashflowRecord, limit i
 
 func BuildSubscriptions(items []monarch.RecurringItem) SubscriptionSummary {
 	byStream := make(map[string]*Subscription)
+	var lastID string
+	var lastSub *Subscription
 	for i := range items {
 		item := &items[i]
 		id := item.Stream.ID
 		if id == "" {
 			id = item.Stream.MerchantName + "|" + item.Stream.Frequency
 		}
-		sub := byStream[id]
+		sub := lastSub
+		if id != lastID {
+			sub = byStream[id]
+		}
 		if sub == nil {
 			monthly, annual := subscriptionAmounts(item.Stream.Frequency, item.Stream.Amount)
 			sub = &Subscription{
@@ -260,9 +316,12 @@ func BuildSubscriptions(items []monarch.RecurringItem) SubscriptionSummary {
 				Frequency:     item.Stream.Frequency,
 				Category:      item.CategoryName,
 				IsApproximate: item.Stream.IsApproximate,
+				overlapBits:   overlapBitsForMerchant(item.Stream.MerchantName),
 			}
 			byStream[id] = sub
 		}
+		lastID = id
+		lastSub = sub
 		if item.CategoryName != "" {
 			sub.Category = item.CategoryName
 		}
@@ -277,7 +336,7 @@ func BuildSubscriptions(items []monarch.RecurringItem) SubscriptionSummary {
 		}
 	}
 
-	out := SubscriptionSummary{}
+	out := SubscriptionSummary{Subscriptions: make([]Subscription, 0, len(byStream))}
 	for _, sub := range byStream {
 		out.Subscriptions = append(out.Subscriptions, *sub)
 		out.TotalMonthly += sub.Monthly
@@ -324,7 +383,7 @@ func BuildBurnRate(budgets []monarch.Budget, now time.Time) ([]BurnRateBudget, e
 	return out, nil
 }
 
-func averageHistory(months map[string]float64, historyMonths int) float64 {
+func averageHistory(months []float64, historyMonths int) float64 {
 	if historyMonths <= 0 {
 		return 0
 	}
@@ -399,29 +458,44 @@ func subscriptionAmounts(frequency string, amount float64) (perMonth, perYear fl
 	}
 }
 
-func buildPotentialOverlaps(subs []Subscription) []PotentialOverlap {
-	groups := map[string][]string{
-		"Streaming": {"netflix", "disney", "hbo", "max", "hulu", "paramount", "peacock", "prime video", "apple tv"},
-		"Music":     {"spotify", "apple music", "youtube music", "tidal"},
-		"Cloud":     {"icloud", "dropbox", "google one", "onedrive"},
+var overlapGroups = []struct {
+	name    string
+	needles []string
+}{
+	{"Streaming", []string{"netflix", "disney", "hbo", "max", "hulu", "paramount", "peacock", "prime video", "apple tv"}},
+	{"Music", []string{"spotify", "apple music", "youtube music", "tidal"}},
+	{"Cloud", []string{"icloud", "dropbox", "google one", "onedrive"}},
+}
+
+func overlapBitsForMerchant(merchant string) uint8 {
+	name := strings.ToLower(merchant)
+	var bits uint8
+	for i, group := range overlapGroups {
+		for _, needle := range group.needles {
+			if strings.Contains(name, needle) {
+				bits |= 1 << i
+				break
+			}
+		}
 	}
-	var overlaps []PotentialOverlap
-	for group, needles := range groups {
-		var services []string
+	return bits
+}
+
+func buildPotentialOverlaps(subs []Subscription) []PotentialOverlap {
+	overlaps := make([]PotentialOverlap, 0, len(overlapGroups))
+	for i, group := range overlapGroups {
+		services := make([]string, 0, 2)
 		var annual float64
 		for _, sub := range subs {
-			name := strings.ToLower(sub.Merchant)
-			for _, needle := range needles {
-				if strings.Contains(name, needle) {
-					services = append(services, sub.Merchant)
-					annual += sub.Annual
-					break
-				}
+			if sub.overlapBits&(1<<i) == 0 {
+				continue
 			}
+			services = append(services, sub.Merchant)
+			annual += sub.Annual
 		}
 		if len(services) > 1 {
 			sort.Strings(services)
-			overlaps = append(overlaps, PotentialOverlap{Group: group, Services: services, CombinedAnnual: round2(annual)})
+			overlaps = append(overlaps, PotentialOverlap{Group: group.name, Services: services, CombinedAnnual: round2(annual)})
 		}
 	}
 	sort.Slice(overlaps, func(i, j int) bool {

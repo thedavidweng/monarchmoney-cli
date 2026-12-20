@@ -1,6 +1,7 @@
 package analyze
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -133,5 +134,53 @@ func TestDateWindows(t *testing.T) {
 	}
 	if current.StartDate != "2026-05-01" || current.EndDate != "2026-05-31" || previous.StartDate != "2026-04-01" || previous.EndDate != "2026-04-30" {
 		t.Fatalf("PreviousMonthComparisonWindow() = %#v %#v", current, previous)
+	}
+}
+
+func benchmarkTransactions(n int) []monarch.Transaction {
+	txs := make([]monarch.Transaction, 0, n)
+	for i := 0; i < n; i++ {
+		month := i%7 + 1
+		day := i%28 + 1
+		year := 2025
+		if i%3 == 0 {
+			year = 2024
+		}
+		txs = append(txs, monarch.Transaction{
+			ID:       "tx",
+			Date:     time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC).Format("2006-01-02"),
+			Amount:   -100 - float64(i%50),
+			Category: "Dining",
+			Merchant: "Restaurant",
+		})
+	}
+	return txs
+}
+
+func BenchmarkBuildAnomalies(b *testing.B) {
+	txs := benchmarkTransactions(4096)
+	opts := AnomalyOptions{Month: "2025-07", HistoryMonths: 6, MinRatio: 1.1, MinAmount: 1}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := BuildAnomalies(txs, opts); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkBuildSubscriptions(b *testing.B) {
+	merchants := []string{"Netflix", "Hulu", "Spotify", "iCloud", "Dropbox", "Amazon Prime", "Office Depot", "GitHub"}
+	items := make([]monarch.RecurringItem, 0, 2048)
+	for stream := 0; stream < 64; stream++ {
+		for instance := 0; instance < 32; instance++ {
+			items = append(items, monarch.RecurringItem{
+				Stream: monarch.RecurringStream{ID: fmt.Sprintf("stream-%d", stream), Frequency: "monthly", Amount: 10 + float64(stream%20), MerchantName: merchants[stream%len(merchants)]},
+				Date:   fmt.Sprintf("2026-%02d-01", instance%12+1), IsPast: instance%2 == 0, CategoryName: "Entertainment",
+			})
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = BuildSubscriptions(items)
 	}
 }

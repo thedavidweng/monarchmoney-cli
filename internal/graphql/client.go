@@ -122,7 +122,7 @@ func (c *Client) doOnce(ctx context.Context, reqBody *Request, result any) error
 		return errors.New(errors.InternalError, "failed to marshal request", errors.CatInternal, false, err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", c.Endpoint, bytes.NewBuffer(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", c.Endpoint, bytes.NewReader(body))
 	if err != nil {
 		return errors.New(errors.InternalError, "failed to create request", errors.CatInternal, false, err)
 	}
@@ -131,7 +131,7 @@ func (c *Client) doOnce(ctx context.Context, reqBody *Request, result any) error
 	req.Header.Set("Client-Platform", "web")
 	req.Header.Set("User-Agent", UserAgent())
 	if c.Token != "" {
-		req.Header.Set("Authorization", fmt.Sprintf("Token %s", c.Token))
+		req.Header.Set("Authorization", "Token "+c.Token)
 	}
 
 	resp, err := c.HTTP.Do(req)
@@ -158,11 +158,6 @@ func (c *Client) doOnce(ctx context.Context, reqBody *Request, result any) error
 		return errors.New(errors.APIError, fmt.Sprintf("API returned status %d", resp.StatusCode), errors.CatAPI, false, nil)
 	}
 
-	respData, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
-	if err != nil {
-		return errors.New(errors.InternalError, "failed to read response body", errors.CatInternal, false, err)
-	}
-
 	var gqlResp struct {
 		Data   any `json:"data"`
 		Errors []struct {
@@ -171,7 +166,7 @@ func (c *Client) doOnce(ctx context.Context, reqBody *Request, result any) error
 	}
 	gqlResp.Data = result
 
-	if err := json.Unmarshal(respData, &gqlResp); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBody)).Decode(&gqlResp); err != nil {
 		return errors.New(errors.APISchemaChanged, "failed to parse GraphQL response", errors.CatAPI, false, err)
 	}
 
