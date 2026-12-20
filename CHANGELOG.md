@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.13.2](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.13.1...v0.13.2) (2026-12-20)
+
+
+### Performance
+
+* **cache:** batch multi-row SQLite writes and optimize tag search ([#131](https://github.com/thedavidweng/monarchmoney-cli/issues/131)) ([515d1d9](https://github.com/thedavidweng/monarchmoney-cli/commit/515d1d9cc1a55a74da77a82fa5f190f468fbe1ce))
+* **hledger:** decompose journal generation and buffer writes ([#132](https://github.com/thedavidweng/monarchmoney-cli/issues/132)) ([54484f3](https://github.com/thedavidweng/monarchmoney-cli/commit/54484f3a3c921702c11c62804a1d811afc640bf3))
+
+
+### Refactoring
+
+* decompose monarch services and speed up CSV export ([#135](https://github.com/thedavidweng/monarchmoney-cli/issues/135)) ([b28f6ba](https://github.com/thedavidweng/monarchmoney-cli/commit/b28f6ba64779846f590da87fd5a97a3e1815d5e6))
+
 ## [0.13.1](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.13.0...v0.13.1) (2026-12-11)
 
 
