@@ -2,9 +2,9 @@
 go = "1.27.3"
 gofumpt = "0.12.0"
 golangci-lint = "2.15.0"
-hk = "2.11.0"
+hk = "2.17.0"
 "github:jdx/arbitre" = "3.1.0"
-zizmor = "1.31.1"
+zizmor = "1.33.1"
 
 [hooks]
 postinstall = "hk install --mise"
