@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/thedavidweng/monarchmoney-cli/internal/graphql"
 )
@@ -38,6 +39,8 @@ func TestListAllTransactionsMultiPage(t *testing.T) {
 		var mu sync.Mutex
 		offsetsSeen := map[int]bool{}
 		var inFlight, maxInFlight atomic.Int32
+		var arrived atomic.Int32
+		release := make(chan struct{})
 
 		var client *mockClient
 		client = &mockClient{
@@ -55,6 +58,18 @@ func TestListAllTransactionsMultiPage(t *testing.T) {
 					}
 				}
 				defer inFlight.Add(-1)
+
+				// Hold later pages until both have started so the overlap check
+				// does not depend on the scheduler finishing one request first.
+				if offset != 0 {
+					if arrived.Add(1) == 2 {
+						close(release)
+					}
+					select {
+					case <-release:
+					case <-time.After(2 * time.Second):
+					}
+				}
 
 				mu.Lock()
 				if offsetsSeen[offset] {
