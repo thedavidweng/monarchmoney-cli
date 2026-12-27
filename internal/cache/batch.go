@@ -46,16 +46,20 @@ func execBatchInsert(tx *sql.Tx, insertSQL string, cols, chunkRows int, args []a
 	return nil
 }
 
-func execBatchDeleteByID(tx *sql.Tx, deleteSQL string, ids []string, chunk int) error {
+func execBatchDeleteByID(tx *sql.Tx, deleteSQL string, ids []string, chunk int, scratch []any) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if cap(scratch) < min(chunk, len(ids)) {
+		scratch = make([]any, min(chunk, len(ids)))
+	}
 	for start := 0; start < len(ids); start += chunk {
 		batch := ids[start:min(start+chunk, len(ids))]
-		args := make([]any, len(batch))
-		placeholders := make([]string, len(batch))
+		args := scratch[:len(batch)]
 		for i, id := range batch {
 			args[i] = id
-			placeholders[i] = "?"
 		}
-		if _, err := tx.Exec(deleteSQL+" IN ("+strings.Join(placeholders, ",")+")", args...); err != nil {
+		if _, err := tx.Exec(deleteSQL+" IN (?"+strings.Repeat(",?", len(batch)-1)+")", args...); err != nil {
 			return err
 		}
 	}

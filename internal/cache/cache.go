@@ -45,17 +45,10 @@ func openStore(path string, migrate func(*sql.DB) error) (*Store, error) {
 	}
 
 	// Enable WAL so a read (e.g. cache search) is safe while a cache sync writes.
-	// This first statement also forces the database file to exist, so its
-	// permissions can be locked down before any data is written.
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	if _, err := db.Exec("PRAGMA synchronous=NORMAL"); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+	// This also creates the database file before its permissions are locked down.
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL;
+PRAGMA synchronous=NORMAL;
+PRAGMA busy_timeout=5000`); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -77,92 +70,93 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-func (s *Store) SaveAccounts(accounts []Account) error {
-	if len(accounts) == 0 {
-		return errEmptySlice
-	}
+func (s *Store) withTx(fn func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	args := make([]any, 0, len(accounts)*10)
-	for i := range accounts {
-		a := &accounts[i]
-		args = append(args, a.ID, a.DisplayName, a.AccountType, a.TypeGroup, a.DisplayBalance, a.CurrentBalance,
-			boolToInt(a.IsManual), boolToInt(a.IsHidden), boolToInt(a.IsClosed), a.UpdatedAt.UTC().Format(time.RFC3339))
-	}
-	if err := execBatchInsert(tx, `INSERT OR REPLACE INTO accounts
-		(id, display_name, account_type, type_group, display_balance, current_balance, is_manual, is_hidden, is_closed, updated_at)`, 10, 50, args); err != nil {
+	if err := fn(tx); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *Store) SaveAccounts(accounts []Account) error {
+	if len(accounts) == 0 {
+		return errEmptySlice
+	}
+	return s.withTx(func(tx *sql.Tx) error {
+		args := make([]any, 0, len(accounts)*10)
+		for i := range accounts {
+			a := &accounts[i]
+			args = append(args, a.ID, a.DisplayName, a.AccountType, a.TypeGroup, a.DisplayBalance, a.CurrentBalance,
+				boolToInt(a.IsManual), boolToInt(a.IsHidden), boolToInt(a.IsClosed), a.UpdatedAt.UTC().Format(time.RFC3339))
+		}
+		return execBatchInsert(tx, `INSERT OR REPLACE INTO accounts
+			(id, display_name, account_type, type_group, display_balance, current_balance, is_manual, is_hidden, is_closed, updated_at)`, 10, 500, args)
+	})
 }
 
 func (s *Store) SaveTransactions(txs []Transaction) error {
 	if len(txs) == 0 {
 		return errEmptySlice
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	txArgs := make([]any, 0, len(txs)*18)
-	ids := make([]string, len(txs))
-	var tagArgs, splitArgs []any
+	tagCount, splitCount := 0, 0
 	for i := range txs {
-		t := &txs[i]
-		ids[i] = t.ID
-		txArgs = append(txArgs, t.ID, t.Date.UTC().Format(time.RFC3339), t.Amount, t.Merchant, t.PlaidName,
-			t.ProviderDescription, t.Category, t.CategoryGroup, t.CategoryGroupType, t.Notes,
-			boolToInt(t.HideFromReports), boolToInt(t.IsRecurring), boolToInt(t.Pending), t.ReviewStatus,
-			boolToInt(t.NeedsReview), t.GoalID, t.GoalName, t.AccountID)
-		for _, tag := range t.Tags {
-			tagArgs = append(tagArgs, t.ID, tag.ID, tag.Name)
+		tagCount += len(txs[i].Tags)
+		splitCount += len(txs[i].Splits)
+	}
+	return s.withTx(func(tx *sql.Tx) error {
+		txArgs := make([]any, 0, len(txs)*18)
+		ids := make([]string, len(txs))
+		tagArgs := make([]any, 0, tagCount*3)
+		splitArgs := make([]any, 0, splitCount*6)
+		for i := range txs {
+			t := &txs[i]
+			ids[i] = t.ID
+			txArgs = append(txArgs, t.ID, t.Date.UTC().Format(time.RFC3339), t.Amount, t.Merchant, t.PlaidName,
+				t.ProviderDescription, t.Category, t.CategoryGroup, t.CategoryGroupType, t.Notes,
+				boolToInt(t.HideFromReports), boolToInt(t.IsRecurring), boolToInt(t.Pending), t.ReviewStatus,
+				boolToInt(t.NeedsReview), t.GoalID, t.GoalName, t.AccountID)
+			for _, tag := range t.Tags {
+				tagArgs = append(tagArgs, t.ID, tag.ID, tag.Name)
+			}
+			for _, split := range t.Splits {
+				splitArgs = append(splitArgs, split.ID, t.ID, split.Amount, split.Category, split.Merchant, split.Notes)
+			}
 		}
-		for _, split := range t.Splits {
-			splitArgs = append(splitArgs, split.ID, t.ID, split.Amount, split.Category, split.Merchant, split.Notes)
+		if err := execBatchInsert(tx, `INSERT OR REPLACE INTO transactions
+			(id, date, amount, merchant, plaid_name, provider_description, category, category_group, category_group_type,
+			 notes, hide_from_reports, is_recurring, pending, review_status, needs_review, goal_id, goal_name, account_id)`, 18, 500, txArgs); err != nil {
+			return err
 		}
-	}
-	if err := execBatchInsert(tx, `INSERT OR REPLACE INTO transactions
-		(id, date, amount, merchant, plaid_name, provider_description, category, category_group, category_group_type,
-		 notes, hide_from_reports, is_recurring, pending, review_status, needs_review, goal_id, goal_name, account_id)`, 18, 50, txArgs); err != nil {
-		return err
-	}
-	if err := execBatchDeleteByID(tx, `DELETE FROM transaction_tags WHERE transaction_id`, ids, 500); err != nil {
-		return err
-	}
-	if err := execBatchInsert(tx, `INSERT OR REPLACE INTO transaction_tags (transaction_id, tag_id, name)`, 3, 300, tagArgs); err != nil {
-		return err
-	}
-	if err := execBatchDeleteByID(tx, `DELETE FROM transaction_splits WHERE transaction_id`, ids, 500); err != nil {
-		return err
-	}
-	if err := execBatchInsert(tx, `INSERT OR REPLACE INTO transaction_splits (id, transaction_id, amount, category, merchant, notes)`, 6, 150, splitArgs); err != nil {
-		return err
-	}
-	return tx.Commit()
+		deleteArgs := make([]any, min(len(ids), 500))
+		if err := execBatchDeleteByID(tx, `DELETE FROM transaction_tags WHERE transaction_id`, ids, 500, deleteArgs); err != nil {
+			return err
+		}
+		if err := execBatchInsert(tx, `INSERT OR REPLACE INTO transaction_tags (transaction_id, tag_id, name)`, 3, 1000, tagArgs); err != nil {
+			return err
+		}
+		if err := execBatchDeleteByID(tx, `DELETE FROM transaction_splits WHERE transaction_id`, ids, 500, deleteArgs); err != nil {
+			return err
+		}
+		return execBatchInsert(tx, `INSERT OR REPLACE INTO transaction_splits (id, transaction_id, amount, category, merchant, notes)`, 6, 1000, splitArgs)
+	})
 }
 
 func (s *Store) SaveHoldings(holdings []Holding) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`DELETE FROM holdings`); err != nil {
-		return err
-	}
-	args := make([]any, 0, len(holdings)*7)
-	for i := range holdings {
-		h := &holdings[i]
-		args = append(args, h.ID, h.Ticker, h.Name, h.Quantity, h.Basis, h.Value, h.AccountID)
-	}
-	if err := execBatchInsert(tx, `INSERT OR REPLACE INTO holdings (id, ticker, name, quantity, basis, value, account_id)`, 7, 100, args); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.withTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM holdings`); err != nil {
+			return err
+		}
+		args := make([]any, 0, len(holdings)*7)
+		for i := range holdings {
+			h := &holdings[i]
+			args = append(args, h.ID, h.Ticker, h.Name, h.Quantity, h.Basis, h.Value, h.AccountID)
+		}
+		return execBatchInsert(tx, `INSERT OR REPLACE INTO holdings (id, ticker, name, quantity, basis, value, account_id)`, 7, 1000, args)
+	})
 }
 
 func boolToInt(b bool) int {
@@ -242,15 +236,15 @@ func (s *Store) Transactions() ([]Transaction, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	txs, err := scanTransactions(rows)
+	txs, err := scanTransactions(rows, 1024)
 	if err != nil {
 		return nil, err
 	}
 	return txs, s.attachRelations(txs, false)
 }
 
-func scanTransactions(rows *sql.Rows) ([]Transaction, error) {
-	txs := make([]Transaction, 0, 1024)
+func scanTransactions(rows *sql.Rows, initialCap int) ([]Transaction, error) {
+	txs := make([]Transaction, 0, initialCap)
 	for rows.Next() {
 		var (
 			t           Transaction
@@ -296,13 +290,24 @@ func (s *Store) attachRelations(txs []Transaction, scoped bool) error {
 		return err
 	}
 	defer func() { _ = tagRows.Close() }()
+	lastTxID := ""
+	lastIdx := -1
+	seenTx := false
 	for tagRows.Next() {
 		var txID, tagID, name string
 		if err := tagRows.Scan(&txID, &tagID, &name); err != nil {
 			return err
 		}
-		if i, ok := byID[txID]; ok {
-			txs[i].Tags = append(txs[i].Tags, Tag{ID: tagID, Name: name})
+		if !seenTx || txID != lastTxID {
+			seenTx = true
+			lastTxID = txID
+			lastIdx = -1
+			if i, ok := byID[txID]; ok {
+				lastIdx = i
+			}
+		}
+		if lastIdx >= 0 {
+			txs[lastIdx].Tags = append(txs[lastIdx].Tags, Tag{ID: tagID, Name: name})
 		}
 	}
 	if err := tagRows.Err(); err != nil {
@@ -314,6 +319,9 @@ func (s *Store) attachRelations(txs []Transaction, scoped bool) error {
 		return err
 	}
 	defer func() { _ = splitRows.Close() }()
+	lastTxID = ""
+	lastIdx = -1
+	seenTx = false
 	for splitRows.Next() {
 		var (
 			sp   Split
@@ -322,8 +330,16 @@ func (s *Store) attachRelations(txs []Transaction, scoped bool) error {
 		if err := splitRows.Scan(&sp.ID, &txID, &sp.Amount, &sp.Category, &sp.Merchant, &sp.Notes); err != nil {
 			return err
 		}
-		if i, ok := byID[txID]; ok {
-			txs[i].Splits = append(txs[i].Splits, sp)
+		if !seenTx || txID != lastTxID {
+			seenTx = true
+			lastTxID = txID
+			lastIdx = -1
+			if i, ok := byID[txID]; ok {
+				lastIdx = i
+			}
+		}
+		if lastIdx >= 0 {
+			txs[lastIdx].Splits = append(txs[lastIdx].Splits, sp)
 		}
 	}
 	return splitRows.Err()
@@ -333,13 +349,11 @@ func transactionRelationScope(txs []Transaction, scoped bool) (where string, arg
 	if !scoped || len(txs) > maxScopedRelationResults {
 		return "", nil
 	}
-	placeholders := make([]string, len(txs))
 	args = make([]any, len(txs))
 	for i := range txs {
-		placeholders[i] = "?"
 		args[i] = txs[i].ID
 	}
-	return " WHERE transaction_id IN (" + strings.Join(placeholders, ",") + ")", args
+	return " WHERE transaction_id IN (?" + strings.Repeat(",?", len(txs)-1) + ")", args
 }
 
 func (s *Store) Holdings() ([]Holding, error) {
@@ -376,7 +390,7 @@ func (s *Store) SearchTransactions(query string) ([]Transaction, error) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	txs, err := scanTransactions(rows)
+	txs, err := scanTransactions(rows, 32)
 	if err != nil {
 		return nil, err
 	}
@@ -384,28 +398,28 @@ func (s *Store) SearchTransactions(query string) ([]Transaction, error) {
 }
 
 func (s *Store) Cleanup(before string) (int64, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	const deleteTags = `DELETE FROM transaction_tags WHERE transaction_id IN (SELECT id FROM transactions WHERE date < ?)`
-	const deleteSplits = `DELETE FROM transaction_splits WHERE transaction_id IN (SELECT id FROM transactions WHERE date < ?)`
-	if _, err := tx.Exec(deleteTags, before); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(deleteSplits, before); err != nil {
-		return 0, err
-	}
-	result, err := tx.Exec(`DELETE FROM transactions WHERE date < ?`, before)
-	if err != nil {
-		return 0, err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	return affected, tx.Commit()
+	var affected int64
+	err := s.withTx(func(tx *sql.Tx) error {
+		const deleteTags = `DELETE FROM transaction_tags WHERE transaction_id IN (SELECT id FROM transactions WHERE date < ?)`
+		const deleteSplits = `DELETE FROM transaction_splits WHERE transaction_id IN (SELECT id FROM transactions WHERE date < ?)`
+		if _, err := tx.Exec(deleteTags, before); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(deleteSplits, before); err != nil {
+			return err
+		}
+		result, err := tx.Exec(`DELETE FROM transactions WHERE date < ?`, before)
+		if err != nil {
+			return err
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		affected = rowsAffected
+		return nil
+	})
+	return affected, err
 }
 
 func (s *Store) GetStats() (map[string]any, error) {
