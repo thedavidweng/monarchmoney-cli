@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.14.1](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.14.0...v0.14.1) (2026-12-27)
+
+
+### Documentation
+
+* **agents:** trim always-loaded context and cap its size ([#142](https://github.com/thedavidweng/monarchmoney-cli/issues/142)) ([962c1a5](https://github.com/thedavidweng/monarchmoney-cli/commit/962c1a52e8bfa63ccbd47d18f3ce40e3ed471375))
+
 ## [0.14.0](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.13.2...v0.14.0) (2026-12-25)
 
 
