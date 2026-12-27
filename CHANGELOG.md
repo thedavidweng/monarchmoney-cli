@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.14.2](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.14.1...v0.14.2) (2026-12-27)
+
+
+### Performance
+
+* **cache:** scale sqlite batch writes ([067e055](https://github.com/thedavidweng/monarchmoney-cli/commit/067e055a174ec35cb689e35968617df1609b006a))
+
 ## [0.14.1](https://github.com/thedavidweng/monarchmoney-cli/compare/v0.14.0...v0.14.1) (2026-12-27)
 
 
