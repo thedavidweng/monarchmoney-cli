@@ -31,7 +31,7 @@ mise run test
 2.  Ensure your code follows idiomatic Go patterns.
 3.  Run `mise run fmt` before committing — CI rejects unformatted code.
 4.  Run `mise run gate` to run fmt, build, test, lint, workflow lint, conventions, and signing checks.
-5.  Include tests for any new functionality.
+5.  Add a test only when it catches a bug that no existing test catches. See the [shared test rules](https://github.com/thedavidweng/.github/blob/main/AGENTS.md#tests-and-ci).
 6.  Update the documentation if you've added or changed a command.
 7.  Open a PR with a clear description of your changes.
 8.  PRs merge with squash only: merge commits duplicate entries in the release notes because release-please counts both the merge message and the branch commits.
