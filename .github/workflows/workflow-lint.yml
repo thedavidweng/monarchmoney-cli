@@ -29,3 +29,15 @@ jobs:
         uses: jdx/arbitre@e96132ce6c8d7f0053b56b652f86d8b5ae3e8ef5 # v3.1.0
         with:
           profile: default
+
+      # These checks read documentation and comments, so they run on every change.
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          install_args: zizmor
+          cache_save: ${{ github.event_name != 'pull_request' }}
+      - run: mise run conventions
+        env:
+          MISE_AUTO_INSTALL: "false"
+      - run: mise exec -- zizmor --no-online-audits .github/workflows
+        env:
+          MISE_AUTO_INSTALL: "false"

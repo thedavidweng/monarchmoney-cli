@@ -35,7 +35,7 @@ jobs:
       - id: changes
         uses: thedavidweng/.github/changes@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
         with:
-          full-paths: '(^|/)go\.(mod|sum)$|_(windows|darwin)(_test)?\.go$|^(mise\.toml|Makefile|\.goreleaser\.ya?ml)$|^(packaging|build|scripts)/'
+          full-paths: '(^|/)go\.(mod|sum)$|_(windows|darwin|unix|other)(_[a-z0-9]+)?(_test)?\.go$|^(mise\.toml|Makefile|\.goreleaser\.ya?ml)$|^(packaging|build|scripts)/'
           code-paths: '^\.github/workflows/api-drift\.yml$'
 
   check:
