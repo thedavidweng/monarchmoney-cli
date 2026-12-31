@@ -55,7 +55,8 @@ jobs:
       - uses: thedavidweng/.github/go-cache@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
       - name: Run checks and collect E2E coverage
         env:
-          MONARCH_E2E_COVER_DIR: ${{ runner.temp }}/monarch-e2e-coverage
+          # A new path for each run: a cached test writes no coverage files.
+          MONARCH_E2E_COVER_DIR: ${{ runner.temp }}/monarch-e2e-coverage-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           mkdir -p "$MONARCH_E2E_COVER_DIR"
           mise run gate
