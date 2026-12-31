@@ -13,7 +13,7 @@ postinstall = "hk install --mise"
 run = "go build ./..."
 
 [tasks.test]
-run = "go test -count=1 -coverpkg=./... -coverprofile=coverage.out ./..."
+run = "go test -coverpkg=./... -coverprofile=coverage.out ./..."
 
 [tasks.test-live]
 description = "Run live endpoint availability checks against the real Monarch API (requires MONARCH_LIVE_TOKEN)"
