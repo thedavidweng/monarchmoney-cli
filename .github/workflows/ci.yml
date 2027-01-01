@@ -33,7 +33,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - id: changes
-        uses: thedavidweng/.github/changes@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
+        uses: thedavidweng/.github/changes@d6fb41291df3bed93a6510b3a612c58a04730caf # v1.3.2
         with:
           full-paths: '(^|/)go\.(mod|sum)$|_(windows|darwin|unix|other)(_[a-z0-9]+)?(_test)?\.go$|^(mise\.toml|Makefile|\.goreleaser\.ya?ml)$|^(packaging|build|scripts)/'
           code-paths: '^\.github/workflows/api-drift\.yml$'
@@ -52,7 +52,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-      - uses: thedavidweng/.github/go-cache@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
+      - uses: thedavidweng/.github/go-cache@d6fb41291df3bed93a6510b3a612c58a04730caf # v1.3.2
       - name: Run checks and collect E2E coverage
         env:
           # A new path for each run: a cached test writes no coverage files.
@@ -103,9 +103,24 @@ jobs:
         with:
           cache_key_prefix: mise-native-go-hk-v1
           cache_save: ${{ github.event_name != 'pull_request' }}
-      - uses: thedavidweng/.github/go-cache@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
+      - uses: thedavidweng/.github/go-cache@d6fb41291df3bed93a6510b3a612c58a04730caf # v1.3.2
       - run: mise run test
       - run: mise run build
+
+  # The one required check for branch protection.
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs: [changes, check, matrix]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Require every job that ran to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || [ "$result" = skipped ] || exit 1; done
 
   report:
     needs: [changes, check, matrix]
@@ -116,6 +131,6 @@ jobs:
       actions: read # Find the last scheduled run that passed.
       issues: write # Open and close the failure issue.
     steps:
-      - uses: thedavidweng/.github/full-run-report@205dc855d06e1dde491eb50989986c2417e95ca9 # v1.3.0
+      - uses: thedavidweng/.github/full-run-report@d6fb41291df3bed93a6510b3a612c58a04730caf # v1.3.2
         with:
           needs: ${{ toJSON(needs) }}
